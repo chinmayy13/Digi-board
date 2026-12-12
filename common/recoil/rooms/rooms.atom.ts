@@ -1,6 +1,6 @@
 import { atom } from "recoil";
 
-export const DEFAULT_ROOM = {
+export const DEFAULT_ROOM: ClientRoom = {
   id: "",
   users: new Map(),
   usersMoves: new Map(),

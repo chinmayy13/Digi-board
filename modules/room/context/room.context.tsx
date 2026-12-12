@@ -13,10 +13,16 @@ import {
 import { MotionValue, useMotionValue } from "framer-motion";
 import { toast } from "sonner";
 
-import { COLORS_ARRAY } from "@/common/constants/colos";
+import { getStoredName } from "@/common/lib/username";
 import { socket } from "@/common/lib/socket";
-import { useSetUsers } from "@/common/recoil/rooms";
-import { useSetRoom, useRoom } from "@/common/recoil/rooms/rooms.hook";
+import { useRoom, useSetRoom, useSetUsers } from "@/common/recoil/rooms";
+
+interface MoveImageState {
+  base64: string;
+  /** Position in board coordinates. */
+  x?: number;
+  y?: number;
+}
 
 export const roomContext = createContext<{
   x: MotionValue<number>;
@@ -27,19 +33,14 @@ export const roomContext = createContext<{
   bgRef: RefObject<HTMLCanvasElement>;
   selectionRefs: RefObject<HTMLButtonElement[]>;
   minimapRef: RefObject<HTMLCanvasElement>;
-  moveImage: { base64: string; x?: number; y?: number };
-  setMoveImage: Dispatch<
-    SetStateAction<{
-      base64: string;
-      x?: number | undefined;
-      y?: number | undefined;
-    }>
-  >;
+  moveImage: MoveImageState;
+  setMoveImage: Dispatch<SetStateAction<MoveImageState>>;
+  connected: boolean;
 }>(null!);
 
 const RoomContextProvider = ({ children }: { children: ReactNode }) => {
   const setRoom = useSetRoom();
-  const { users } = useRoom();
+  const room = useRoom();
   const { handleAddUser, handleRemoveUser } = useSetUsers();
 
   const undoRef = useRef<HTMLButtonElement>(null);
@@ -49,63 +50,74 @@ const RoomContextProvider = ({ children }: { children: ReactNode }) => {
   const minimapRef = useRef<HTMLCanvasElement>(null);
   const selectionRefs = useRef<HTMLButtonElement[]>([]);
 
-  const [moveImage, setMoveImage] = useState<{
-    base64: string;
-    x?: number;
-    y?: number;
-  }>({ base64: "" });
+  const [moveImage, setMoveImage] = useState<MoveImageState>({ base64: "" });
+  const [connected, setConnected] = useState(true);
 
   const x = useMotionValue(0);
   const y = useMotionValue(0);
 
+  // Latest room, readable from socket handlers without re-subscribing.
+  const roomRef = useRef(room);
+  roomRef.current = room;
+
   useEffect(() => {
-    socket.on("room", (room, usersMovesToParse, usersToParse) => {
-      const usersMoves = new Map<string, Move[]>(JSON.parse(usersMovesToParse));
-      const usersParsed = new Map<string, string>(JSON.parse(usersToParse));
-
-      const newUsers = new Map<string, User>();
-
-      usersParsed.forEach((name, id) => {
-        if (id === socket.id) return;
-
-        const index = [...usersParsed.keys()].indexOf(id);
-
-        const color = COLORS_ARRAY[index % COLORS_ARRAY.length];
-
-        newUsers.set(id, {
-          name,
-          color,
-        });
-      });
+    const handleRoom = (state: RoomState) => {
+      const usersMoves = new Map(state.usersMoves);
+      // Our own moves are tracked in myMoves.
+      if (socket.id) usersMoves.delete(socket.id);
 
       setRoom((prev) => ({
         ...prev,
-        users: newUsers,
+        users: new Map(state.users),
         usersMoves,
-        movesWithoutUser: room.drawed,
+        movesWithoutUser: state.drawed,
+        myMoves: [],
       }));
-    });
+    };
 
-    socket.on("new_user", (userId, username) => {
-      toast.success(`${username} has joined the room.`);
+    const handleNewUser = (userId: string, user: User) => {
+      toast(`${user.name} joined the room`);
+      handleAddUser(userId, user);
+    };
 
-      handleAddUser(userId, username);
-    });
-
-    socket.on("user_disconnected", (userId) => {
-      toast.success(
-        `${users.get(userId)?.name || "Anonymous"} has left the room.`
-      );
-
+    const handleUserLeft = (userId: string) => {
+      const name = roomRef.current.users.get(userId)?.name;
+      if (name) toast(`${name} left the room`);
       handleRemoveUser(userId);
-    });
+    };
+
+    const handleError = (msg: string) => toast.error(msg);
+
+    const handleDisconnect = () => setConnected(false);
+    const handleConnect = () => setConnected(true);
+
+    // socket.io gives us a new socket id after reconnecting, so the server no
+    // longer knows we are in the room: join it again.
+    const handleReconnect = () => {
+      setConnected(true);
+      const roomId = roomRef.current.id;
+      if (roomId) socket.emit("rejoin_room", roomId, getStoredName());
+    };
+
+    socket.on("room", handleRoom);
+    socket.on("new_user", handleNewUser);
+    socket.on("user_disconnected", handleUserLeft);
+    socket.on("error_msg", handleError);
+    socket.on("disconnect", handleDisconnect);
+    socket.on("connect", handleConnect);
+    socket.io.on("reconnect", handleReconnect);
+    setConnected(socket.connected);
 
     return () => {
-      socket.off("room");
-      socket.off("new_user");
-      socket.off("user_disconnected");
+      socket.off("room", handleRoom);
+      socket.off("new_user", handleNewUser);
+      socket.off("user_disconnected", handleUserLeft);
+      socket.off("error_msg", handleError);
+      socket.off("disconnect", handleDisconnect);
+      socket.off("connect", handleConnect);
+      socket.io.off("reconnect", handleReconnect);
     };
-  }, [handleAddUser, handleRemoveUser, setRoom, users]);
+  }, [handleAddUser, handleRemoveUser, setRoom]);
 
   return (
     <roomContext.Provider
@@ -120,6 +132,7 @@ const RoomContextProvider = ({ children }: { children: ReactNode }) => {
         moveImage,
         minimapRef,
         selectionRefs,
+        connected,
       }}
     >
       {children}

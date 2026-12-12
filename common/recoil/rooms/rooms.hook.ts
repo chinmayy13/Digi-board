@@ -1,89 +1,75 @@
-import { useRecoilState, useRecoilValue, useSetRecoilState } from "recoil";
+import { useCallback } from "react";
 
-import { getNextColor } from "@/common/lib/getNextColor";
+import { useRecoilState, useRecoilValue, useSetRecoilState } from "recoil";
 
 import { DEFAULT_ROOM, roomAtom } from "./rooms.atom";
 
-export const useRoom = () => {
-  const room = useRecoilValue(roomAtom);
+export const useRoom = () => useRecoilValue(roomAtom);
 
-  return room;
-};
-
-export const useSetRoom = () => {
-  const setRoom = useSetRecoilState(roomAtom);
-
-  return setRoom;
-};
+export const useSetRoom = () => useSetRecoilState(roomAtom);
 
 export const useSetRoomId = () => {
-  const setRoomId = useSetRecoilState(roomAtom);
+  const setRoom = useSetRecoilState(roomAtom);
 
-  const handleSetRoomId = (id: string) => {
-    setRoomId({ ...DEFAULT_ROOM, id });
-  };
-
-  return handleSetRoomId;
+  return useCallback((id: string) => setRoom({ ...DEFAULT_ROOM, id }), [setRoom]);
 };
 
 export const useSetUsers = () => {
   const setRoom = useSetRecoilState(roomAtom);
 
-  const handleAddUser = (userId: string, name: string) => {
-    setRoom((prev) => {
-      const newUsers = prev.users;
-      const newUsersMoves = prev.usersMoves;
-
-      const color = getNextColor([...newUsers.values()].pop()?.color);
-
-      newUsers.set(userId, {
-        name,
-        color,
+  const handleAddUser = useCallback(
+    (userId: string, user: User) => {
+      setRoom((prev) => {
+        const users = new Map(prev.users);
+        const usersMoves = new Map(prev.usersMoves);
+        users.set(userId, user);
+        if (!usersMoves.has(userId)) usersMoves.set(userId, []);
+        return { ...prev, users, usersMoves };
       });
-      newUsersMoves.set(userId, []);
+    },
+    [setRoom],
+  );
 
-      return { ...prev, users: newUsers, usersMoves: newUsersMoves };
-    });
-  };
+  const handleRemoveUser = useCallback(
+    (userId: string) => {
+      setRoom((prev) => {
+        const users = new Map(prev.users);
+        const usersMoves = new Map(prev.usersMoves);
+        const userMoves = usersMoves.get(userId) || [];
+        users.delete(userId);
+        usersMoves.delete(userId);
+        return {
+          ...prev,
+          users,
+          usersMoves,
+          movesWithoutUser: [...prev.movesWithoutUser, ...userMoves],
+        };
+      });
+    },
+    [setRoom],
+  );
 
-  const handleRemoveUser = (userId: string) => {
-    setRoom((prev) => {
-      const newUsers = prev.users;
-      const newUsersMoves = prev.usersMoves;
+  const handleAddMoveToUser = useCallback(
+    (userId: string, move: Move) => {
+      setRoom((prev) => {
+        const usersMoves = new Map(prev.usersMoves);
+        usersMoves.set(userId, [...(usersMoves.get(userId) || []), move]);
+        return { ...prev, usersMoves };
+      });
+    },
+    [setRoom],
+  );
 
-      const userMoves = newUsersMoves.get(userId);
-
-      newUsers.delete(userId);
-      newUsersMoves.delete(userId);
-      return {
-        ...prev,
-        users: newUsers,
-        usersMoves: newUsersMoves,
-        movesWithoutUser: [...prev.movesWithoutUser, ...(userMoves || [])],
-      };
-    });
-  };
-
-  const handleAddMoveToUser = (userId: string, moves: Move) => {
-    setRoom((prev) => {
-      const newUsersMoves = prev.usersMoves;
-      const oldMoves = prev.usersMoves.get(userId);
-
-      newUsersMoves.set(userId, [...(oldMoves || []), moves]);
-      return { ...prev, usersMoves: newUsersMoves };
-    });
-  };
-
-  const handleRemoveMoveFromUser = (userId: string) => {
-    setRoom((prev) => {
-      const newUsersMoves = prev.usersMoves;
-      const oldMoves = prev.usersMoves.get(userId);
-      oldMoves?.pop();
-
-      newUsersMoves.set(userId, oldMoves || []);
-      return { ...prev, usersMoves: newUsersMoves };
-    });
-  };
+  const handleRemoveMoveFromUser = useCallback(
+    (userId: string) => {
+      setRoom((prev) => {
+        const usersMoves = new Map(prev.usersMoves);
+        usersMoves.set(userId, (usersMoves.get(userId) || []).slice(0, -1));
+        return { ...prev, usersMoves };
+      });
+    },
+    [setRoom],
+  );
 
   return {
     handleAddUser,
@@ -96,26 +82,23 @@ export const useSetUsers = () => {
 export const useMyMoves = () => {
   const [room, setRoom] = useRecoilState(roomAtom);
 
-  const handleAddMyMove = (move: Move) => {
-    setRoom((prev) => {
-      if (prev.myMoves[prev.myMoves.length - 1]?.options.mode === "select")
-        return {
-          ...prev,
-          myMoves: [...prev.myMoves.slice(0, prev.myMoves.length - 1), move],
-        };
+  const handleAddMyMove = useCallback(
+    (move: Move) => {
+      setRoom((prev) => {
+        // A selection is a temporary "move" that gets replaced by the next one.
+        const last = prev.myMoves[prev.myMoves.length - 1];
+        const base = last?.options.mode === "select" ? prev.myMoves.slice(0, -1) : prev.myMoves;
+        return { ...prev, myMoves: [...base, move] };
+      });
+    },
+    [setRoom],
+  );
 
-      return { ...prev, myMoves: [...prev.myMoves, move] };
-    });
-  };
-
-  const handleRemoveMyMove = () => {
-    const newMoves = [...room.myMoves];
-    const move = newMoves.pop();
-
-    setRoom((prev) => ({ ...prev, myMoves: newMoves }));
-
+  const handleRemoveMyMove = useCallback(() => {
+    const move = room.myMoves[room.myMoves.length - 1];
+    setRoom((prev) => ({ ...prev, myMoves: prev.myMoves.slice(0, -1) }));
     return move;
-  };
+  }, [room.myMoves, setRoom]);
 
   return { handleAddMyMove, handleRemoveMyMove, myMoves: room.myMoves };
 };

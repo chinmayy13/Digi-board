@@ -1,59 +1,52 @@
 "use client";
-import React, { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { AnimatePresence, motion } from "framer-motion";
 import { useRecoilState } from "recoil";
 
+import { useSetContextMenu } from "@/common/recoil/contextMenu";
 import modalAtom from "@/common/recoil/modals";
 
-import {
-  bgAnimation,
-  modalAnimation,
-} from "../animations/ModalManager.animations";
 import Portal from "../portal/components/Portal";
-import { useSetContextMenu } from "@/common/recoil/contextMenu";
 
 const ModalManager = () => {
   const [{ opened, modal }, setModal] = useRecoilState(modalAtom);
-  const [portalNode, setPortalNode] = useState<HTMLElement>();
   const setContextMenu = useSetContextMenu();
+
   useEffect(() => {
-    if (!portalNode) {
-      const node = document.getElementById("portal");
-      if (node) setPortalNode(node);
-      return;
-    }
-    if (opened) {
-      setContextMenu({ opened: false });
-      portalNode.style.pointerEvents = "all";
-    } else {
-      portalNode.style.pointerEvents = "none";
-    }
-  }, [portalNode, opened, setContextMenu]);
+    if (!opened) return undefined;
+    setContextMenu({ opened: false });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setModal({ modal: <></>, opened: false });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [opened, setContextMenu, setModal]);
+
   return (
     <Portal>
-      <motion.div
-        className="absolute z-40 flex min-h-full w-full items-center justify-center bg-black/80"
-        onClick={() => setModal({ modal: <></>, opened: false })}
-        variants={bgAnimation}
-        initial="closed"
-        animate={opened ? "opened" : "closed"}
-      >
-        <AnimatePresence>
-          {opened && (
+      <AnimatePresence>
+        {opened && (
+          <motion.div
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+            onClick={() => setModal({ modal: <></>, opened: false })}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+          >
             <motion.div
-              variants={modalAnimation}
-              initial="closed"
-              animate="opened"
-              exit="exited"
+              initial={{ opacity: 0, y: 12, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 8, scale: 0.98 }}
+              transition={{ duration: 0.18 }}
               onClick={(e) => e.stopPropagation()}
-              className="p-6"
             >
               {modal}
             </motion.div>
-          )}
-        </AnimatePresence>
-      </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </Portal>
   );
 };

@@ -20,31 +20,33 @@ const TooltipContent = React.forwardRef<
     sideOffset={sideOffset}
     className={cn(
       "z-50 overflow-hidden rounded-md border bg-popover px-3 py-1.5 text-sm text-popover-foreground shadow-md animate-in fade-in-0 zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2",
-      className
+      className,
     )}
     {...props}
   />
 ));
 TooltipContent.displayName = TooltipPrimitive.Content.displayName;
 
-const TooltipContainer = ({
-  trigger,
-  hoverText,
+/** Tooltip around a single focusable element (e.g. a Button), with an optional shortcut. */
+const Hint = ({
+  children,
+  label,
+  shortcut,
+  side = "bottom",
 }: {
-  trigger: React.ReactNode | string;
-  hoverText: string;
-}) => {
-  return (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger>{trigger}</TooltipTrigger>
-        <TooltipContent>
-          <p>{hoverText}</p>
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  );
-};
+  children: React.ReactElement;
+  label: string;
+  shortcut?: string;
+  side?: "top" | "bottom" | "left" | "right";
+}) => (
+  <Tooltip>
+    <TooltipTrigger asChild>{children}</TooltipTrigger>
+    <TooltipContent side={side} className="flex items-center gap-2">
+      <span>{label}</span>
+      {shortcut && <kbd className="kbd">{shortcut}</kbd>}
+    </TooltipContent>
+  </Tooltip>
+);
 
-export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider };
-export default TooltipContainer;
+export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider, Hint };
+export default Hint;

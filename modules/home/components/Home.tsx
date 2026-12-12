@@ -1,155 +1,242 @@
 "use client";
 import { FormEvent, useEffect, useState } from "react";
 
+import {
+  ArrowRightIcon,
+  ChatBubbleIcon,
+  CursorArrowIcon,
+  DownloadIcon,
+  Pencil2Icon,
+} from "@radix-ui/react-icons";
 import { useRouter } from "next/navigation";
 
-import { socket } from "@/common/lib/socket";
-import { useModal } from "@/common/recoil/modals";
-import { useSetRoomId } from "@/common/recoil/rooms";
-
+import Logo from "@/common/components/brand/Logo";
 import { Button } from "@/common/components/ui/button";
 import { Input } from "@/common/components/ui/input";
 import { Label } from "@/common/components/ui/label";
-import {
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-} from "@/common/components/ui/tabs";
+import { socket } from "@/common/lib/socket";
+import { getStoredName, storeName } from "@/common/lib/username";
+import { useSetRoomId } from "@/common/recoil/rooms";
 import ThemeButton from "@/modules/room/components/toolbar/ThemeButton";
-import NotFoundModal from "../modals/NotFound";
+
+const FAIL_MESSAGES: Record<JoinFailReason, string> = {
+  not_found: "We couldn't find a board with that code. Check it and try again.",
+  full: "That board is full right now. Try again a bit later.",
+  invalid: "That doesn't look like a valid board code.",
+};
+
+const FEATURES = [
+  { Icon: Pencil2Icon, text: "Pen, shapes, eraser, images" },
+  { Icon: CursorArrowIcon, text: "Live cursors of everyone in the room" },
+  { Icon: ChatBubbleIcon, text: "Built-in chat" },
+  { Icon: DownloadIcon, text: "Export the board as PNG" },
+];
+
+/** Accepts a bare code or a pasted invite link. */
+const parseRoomCode = (value: string) => {
+  const trimmed = value.trim();
+  try {
+    const url = new URL(trimmed);
+    return url.pathname.split("/").filter(Boolean).pop() || "";
+  } catch {
+    return trimmed.replace(/^\/+/, "");
+  }
+};
 
 const Home = () => {
-  const { openModal } = useModal();
   const setAtomRoomId = useSetRoomId();
-
-  const [roomId, setRoomId] = useState("");
-  const [username, setUsername] = useState("");
-
   const router = useRouter();
 
+  const [roomCode, setRoomCode] = useState("");
+  const [username, setUsername] = useState("");
+  const [pending, setPending] = useState<"create" | "join" | null>(null);
+  const [error, setError] = useState("");
+  const [connected, setConnected] = useState(true);
+
   useEffect(() => {
-    document.body.style.backgroundColor = "white";
+    setUsername(getStoredName());
+    setConnected(socket.connected);
+    const onConnect = () => setConnected(true);
+    const onDisconnect = () => setConnected(false);
+    socket.on("connect", onConnect);
+    socket.on("disconnect", onDisconnect);
+    return () => {
+      socket.off("connect", onConnect);
+      socket.off("disconnect", onDisconnect);
+    };
   }, []);
 
   useEffect(() => {
-    socket.on("created", (roomIdFromServer) => {
+    const handleCreated = (roomIdFromServer: string) => {
       setAtomRoomId(roomIdFromServer);
-      router.push(roomIdFromServer);
-    });
+      router.push(`/${roomIdFromServer}`);
+    };
 
-    const handleJoinedRoom = (roomIdFromServer: string, failed?: boolean) => {
+    const handleJoined = (roomIdFromServer: string, failed?: boolean, reason?: JoinFailReason) => {
       if (!failed) {
         setAtomRoomId(roomIdFromServer);
-        router.push(roomIdFromServer);
-      } else {
-        openModal(<NotFoundModal id={roomId} />);
+        router.push(`/${roomIdFromServer}`);
+        return;
       }
+      setPending(null);
+      setError(FAIL_MESSAGES[reason || "not_found"]);
     };
 
-    socket.on("joined", handleJoinedRoom);
+    const handleError = (msg: string) => {
+      setPending(null);
+      setError(msg);
+    };
+
+    socket.on("created", handleCreated);
+    socket.on("joined", handleJoined);
+    socket.on("error_msg", handleError);
 
     return () => {
-      socket.off("created");
-      socket.off("joined", handleJoinedRoom);
+      socket.off("created", handleCreated);
+      socket.off("joined", handleJoined);
+      socket.off("error_msg", handleError);
     };
-  }, [openModal, roomId, router, setAtomRoomId]);
+  }, [router, setAtomRoomId]);
 
+  // Coming back to the home page means leaving any room we were in.
   useEffect(() => {
     socket.emit("leave_room");
     setAtomRoomId("");
   }, [setAtomRoomId]);
 
-  const handleCreateRoom = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+  const handleCreateRoom = () => {
+    setError("");
+    storeName(username);
+    setPending("create");
     socket.emit("create_room", username);
   };
 
   const handleJoinRoom = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-
-    if (roomId) socket.emit("join_room", roomId, username);
+    const code = parseRoomCode(roomCode);
+    if (!code) {
+      setError("Enter a board code or paste an invite link.");
+      return;
+    }
+    setError("");
+    storeName(username);
+    setPending("join");
+    socket.emit("join_room", code, username);
   };
 
   return (
-    <>
-      <main className="h-[100dvh] md:h-screen flex justify-center items-center dark:bg-black">
-        <div className="absolute top-5 left-5">
-          <ThemeButton />
-        </div>
-        <div className="flex flex-col md:flex-row items-center justify-center gap-8 py-12 md:py-24 px:6 md:px-12 rounded-3xl shadow-xl">
-          <div className="flex flex-col gap-4 p-2">
-            <h1 className="text-7xl font-extrabold leading-tight">Digiboard</h1>
-            <h3 className="text-xl text-center md:text-left sm:text-2xl mb-4 md:mb-8 text-gray-600 italic">
-              Real-time whiteboard
-            </h3>
+    <div className="relative min-h-[100dvh] overflow-hidden">
+      {/* Decorative background */}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 [background-image:radial-gradient(hsl(var(--foreground)/0.08)_1px,transparent_1px)] [background-size:22px_22px] [mask-image:radial-gradient(ellipse_at_center,black_40%,transparent_75%)]"
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute -top-40 left-1/2 h-[480px] w-[780px] -translate-x-1/2 rounded-full bg-primary/20 blur-3xl"
+      />
+
+      <header className="relative z-10 mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
+        <Logo className="text-lg" />
+        <ThemeButton />
+      </header>
+
+      <main className="relative z-10 mx-auto grid max-w-6xl items-center gap-12 px-6 pb-16 pt-6 md:grid-cols-[1.1fr_1fr] md:pt-16">
+        <section>
+          <p className="mb-4 inline-flex items-center gap-2 rounded-full border bg-background/70 px-3 py-1 text-xs font-medium text-muted-foreground backdrop-blur">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            No sign-up. Free. Real-time.
+          </p>
+          <h1 className="text-4xl font-bold leading-[1.1] tracking-tight sm:text-5xl lg:text-6xl">
+            Think together on a{" "}
+            <span className="bg-gradient-to-r from-primary to-fuchsia-500 bg-clip-text text-transparent">
+              shared whiteboard
+            </span>
+          </h1>
+          <p className="mt-5 max-w-lg text-lg text-muted-foreground">
+            Create a board, send the link, and sketch ideas with your team as if you were in the
+            same room.
+          </p>
+          <ul className="mt-8 grid max-w-lg gap-3 sm:grid-cols-2">
+            {FEATURES.map(({ Icon, text }) => (
+              <li key={text} className="flex items-center gap-3 text-sm">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <Icon />
+                </span>
+                {text}
+              </li>
+            ))}
+          </ul>
+        </section>
+
+        <section className="rounded-2xl border bg-card/80 p-6 shadow-xl backdrop-blur sm:p-8">
+          <div className="space-y-2">
+            <Label htmlFor="username">Your name</Label>
+            <Input
+              autoFocus
+              id="username"
+              placeholder="e.g. Alex"
+              autoComplete="nickname"
+              maxLength={20}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !roomCode) handleCreateRoom();
+              }}
+              className="h-11"
+            />
+            <p className="text-xs text-muted-foreground">Shown next to your cursor.</p>
           </div>
 
-          <Tabs defaultValue="create" className="max-w-[600px]">
-            <TabsList className="w-full flex justify-between">
-              <TabsTrigger value="create" className="w-full">
-                Create
-              </TabsTrigger>
-              <TabsTrigger value="join" className="w-full">
-                Join
-              </TabsTrigger>
-            </TabsList>
-            <TabsContent value="create">
-              <form
-                className="flex flex-col items-center gap-3"
-                onSubmit={handleCreateRoom}
-              >
-                <Label className="sr-only" htmlFor="username">
-                  Enter your name
-                </Label>
-                <Input
-                  autoFocus
-                  className="input"
-                  id="username"
-                  placeholder="Username..."
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value.slice(0, 15))}
-                />
-                <Button type="submit" className="w-full">
-                  Create
-                </Button>
-              </form>
-            </TabsContent>
-            <TabsContent value="join">
-              <form
-                className="flex flex-col items-center gap-3"
-                onSubmit={handleJoinRoom}
-              >
-                <Label className="sr-only" htmlFor="username">
-                  Enter your name
-                </Label>
-                <Input
-                  autoFocus
-                  className="input"
-                  id="username"
-                  placeholder="Username..."
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value.slice(0, 15))}
-                />
-                <Label htmlFor="room-id" className="sr-only">
-                  Enter room id
-                </Label>
-                <Input
-                  className="input"
-                  id="room-id"
-                  placeholder="Room id..."
-                  value={roomId}
-                  onChange={(e) => setRoomId(e.target.value)}
-                />
-                <Button type="submit" className="w-full">
-                  Join
-                </Button>
-              </form>
-            </TabsContent>
-          </Tabs>
-        </div>
+          <Button
+            type="button"
+            className="mt-6 h-11 w-full gap-2 text-base"
+            onClick={handleCreateRoom}
+            disabled={!connected || pending !== null}
+          >
+            {pending === "create" ? "Creating board…" : "Create a new board"}
+            {pending !== "create" && <ArrowRightIcon />}
+          </Button>
+
+          <div className="my-6 flex items-center gap-3 text-xs uppercase tracking-wider text-muted-foreground">
+            <span className="h-px flex-1 bg-border" />
+            or join one
+            <span className="h-px flex-1 bg-border" />
+          </div>
+
+          <form className="flex gap-2" onSubmit={handleJoinRoom}>
+            <Label htmlFor="room-code" className="sr-only">
+              Board code or invite link
+            </Label>
+            <Input
+              id="room-code"
+              placeholder="Board code or invite link"
+              value={roomCode}
+              onChange={(e) => setRoomCode(e.target.value)}
+              className="h-11"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+            />
+            <Button
+              type="submit"
+              variant="outline"
+              className="h-11 px-5"
+              disabled={!connected || pending !== null}
+            >
+              {pending === "join" ? "Joining…" : "Join"}
+            </Button>
+          </form>
+
+          <div aria-live="polite" className="min-h-[1.5rem]">
+            {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
+            {!connected && !error && (
+              <p className="mt-3 text-sm text-muted-foreground">Connecting to server…</p>
+            )}
+          </div>
+        </section>
       </main>
-    </>
+    </div>
   );
 };
 

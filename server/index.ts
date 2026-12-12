@@ -1,157 +1,273 @@
+import { randomUUID, randomInt } from "crypto";
 import { createServer } from "http";
+
 import express from "express";
-import next, { NextApiHandler } from "next";
-import { v4 as uuid } from "uuid";
-const port = parseInt(process.env.PORT || "3000");
-const dev = process.env.NODE_ENV !== "production";
-
-const nextApp = next({ dev });
-const nextHandler: NextApiHandler = nextApp.getRequestHandler();
-
+import next from "next";
 import { Server } from "socket.io";
+
 import type {} from "@/common/types/global";
 
-nextApp.prepare().then(async () => {
+import { COLORS_ARRAY } from "../common/constants/colos";
+import { moveSize, sanitizeMessage, sanitizeMove, sanitizeName, sanitizeRoomId } from "./validate";
+
+const port = parseInt(process.env.PORT || "3000", 10);
+const dev = process.env.NODE_ENV !== "production";
+
+/** How long an empty room is kept so people can come back to it. */
+const EMPTY_ROOM_TTL_MS = parseInt(process.env.EMPTY_ROOM_TTL_MINUTES || "60", 10) * 60_000;
+const MAX_USERS_PER_ROOM = parseInt(process.env.MAX_USERS_PER_ROOM || "12", 10);
+const MAX_ROOM_BYTES = 64 * 1024 * 1024;
+const MAX_ROOM_MOVES = 20_000;
+const MAX_ROOMS = parseInt(process.env.MAX_ROOMS || "1000", 10);
+
+interface ServerRoom {
+  users: Map<string, User>;
+  usersMoves: Map<string, Move[]>;
+  drawed: Move[];
+  bytes: number;
+  moveCount: number;
+  emptySince: number | null;
+}
+
+// Unambiguous characters only (no 0/o, 1/l/i) so codes are easy to read out.
+const ROOM_ID_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789";
+const generateRoomId = () =>
+  Array.from({ length: 6 }, () => ROOM_ID_ALPHABET[randomInt(ROOM_ID_ALPHABET.length)]).join("");
+
+const nextApp = next({ dev });
+const nextHandler = nextApp.getRequestHandler();
+
+nextApp.prepare().then(() => {
   const app = express();
+  app.disable("x-powered-by");
   const server = createServer(app);
 
-  const io = new Server<ClientToServerEvents, ServerToClientEvents>(server);
-
-  app.get("/health", async (_, res) => {
-    res.send("I'm healthy");
+  const io = new Server<ClientToServerEvents, ServerToClientEvents>(server, {
+    // Images are sent as base64 inside a move; the default 1 MB limit silently
+    // disconnected users who pasted large images.
+    maxHttpBufferSize: 6 * 1024 * 1024,
+    pingInterval: 20_000,
+    pingTimeout: 20_000,
   });
 
-  const rooms = new Map<string, Room>();
+  const rooms = new Map<string, ServerRoom>();
+  const startedAt = Date.now();
 
-  const addMove = (roomId: string, socketId: string, move: Move) => {
-    const room = rooms.get(roomId);
+  app.get("/health", (_req, res) => {
+    res.json({
+      status: "ok",
+      uptime: Math.round((Date.now() - startedAt) / 1000),
+      rooms: rooms.size,
+      connections: io.engine.clientsCount,
+    });
+  });
 
-    if (!room?.users?.has(socketId)) {
-      room?.usersMoves?.set(socketId, [move]);
-    }
-    room?.usersMoves?.get(socketId)?.push(move);
+  const createRoom = (roomId: string): ServerRoom => {
+    const room: ServerRoom = {
+      users: new Map(),
+      usersMoves: new Map(),
+      drawed: [],
+      bytes: 0,
+      moveCount: 0,
+      emptySince: Date.now(),
+    };
+    rooms.set(roomId, room);
+    return room;
   };
 
-  const undoMove = (roomId: string, socketId: string) => {
-    const room = rooms.get(roomId);
-    room?.usersMoves?.get(socketId)?.pop();
+  const pickColor = (room: ServerRoom) => {
+    const used = new Set([...room.users.values()].map((u) => u.color));
+    return (
+      COLORS_ARRAY.find((c) => !used.has(c)) || COLORS_ARRAY[room.users.size % COLORS_ARRAY.length]
+    );
   };
+
+  const roomState = (room: ServerRoom): RoomState => ({
+    drawed: room.drawed,
+    usersMoves: [...room.usersMoves],
+    users: [...room.users],
+  });
+
+  // Periodically drop rooms that have been empty for too long.
+  const cleanup = setInterval(() => {
+    const now = Date.now();
+    rooms.forEach((room, id) => {
+      if (room.emptySince && now - room.emptySince > EMPTY_ROOM_TTL_MS) rooms.delete(id);
+    });
+  }, 60_000);
+  cleanup.unref();
 
   io.on("connection", (socket) => {
-    const getRoomId = () => {
-      const joinedRoom = [...socket.rooms].find((room) => room !== socket.id);
-      if (!joinedRoom) return socket.id;
-      return joinedRoom;
-    };
-    // console.log("connected to server");
+    let currentRoomId: string | null = null;
+    let lastMsgAt = 0;
 
-    const leaveRoom = (roomId: string, socketId: string) => {
+    const getRoom = () => (currentRoomId ? rooms.get(currentRoomId) : undefined);
+
+    const addUserToRoom = (roomId: string, room: ServerRoom, name: string) => {
+      leaveRoom();
+      socket.join(roomId);
+      currentRoomId = roomId;
+      room.users.set(socket.id, { name: sanitizeName(name), color: pickColor(room) });
+      room.usersMoves.set(socket.id, []);
+      room.emptySince = null;
+    };
+
+    const leaveRoom = () => {
+      const roomId = currentRoomId;
+      if (!roomId) return;
+      currentRoomId = null;
+      socket.leave(roomId);
+
       const room = rooms.get(roomId);
       if (!room) return;
-      const userMoves = room?.usersMoves.get(socketId)!;
-      if (userMoves) room?.drawed.push(...userMoves);
-      room?.users.delete(socketId);
-      socket.leave(roomId);
+
+      // Keep the drawing: hand the user's moves over to the room.
+      const userMoves = room.usersMoves.get(socket.id);
+      if (userMoves?.length) {
+        room.drawed.push(...userMoves);
+        room.drawed.sort((a, b) => a.timestamp - b.timestamp);
+      }
+      room.usersMoves.delete(socket.id);
+      room.users.delete(socket.id);
+      if (room.users.size === 0) room.emptySince = Date.now();
+
+      io.to(roomId).emit("user_disconnected", socket.id);
     };
-    socket.on("create_room", (userName) => {
+
+    const announceJoin = (roomId: string, room: ServerRoom) => {
+      const user = room.users.get(socket.id);
+      if (user) socket.broadcast.to(roomId).emit("new_user", socket.id, user);
+    };
+
+    socket.on("create_room", (username) => {
+      if (rooms.size >= MAX_ROOMS) {
+        socket.emit("error_msg", "The server is busy, please try again later.");
+        return;
+      }
       let roomId: string;
-      // generate random id
       do {
-        roomId = Math.random().toString(36).substring(2, 6);
+        roomId = generateRoomId();
       } while (rooms.has(roomId));
 
-      socket.join(roomId);
-
-      rooms.set(roomId, {
-        users: new Map([[socket.id, userName]]),
-        drawed: [],
-        usersMoves: new Map([[socket.id, []]]),
-      });
-      io.to(socket.id).emit("created", roomId);
+      const room = createRoom(roomId);
+      addUserToRoom(roomId, room, username);
+      socket.emit("created", roomId);
     });
 
-    socket.on("check_room", (roomId) => {
-      if (rooms.has(roomId)) {
-        socket.emit("room_exists", true);
-      } else {
-        socket.emit("room_exists", false);
+    socket.on("check_room", (rawId) => {
+      const roomId = sanitizeRoomId(rawId);
+      socket.emit("room_exists", !!roomId && rooms.has(roomId));
+    });
+
+    socket.on("join_room", (rawId, username) => {
+      const roomId = sanitizeRoomId(rawId);
+      if (!roomId) {
+        socket.emit("joined", "", true, "invalid");
+        return;
       }
-    });
-
-    socket.on("join_room", (roomId, userName) => {
       const room = rooms.get(roomId);
-      if (room && room.users.size < 12) {
-        socket.join(roomId);
-        room.users.set(socket.id, userName);
-        room.usersMoves.set(socket.id, []);
-        io.to(socket.id).emit("joined", roomId);
-      } else {
-        // failed to join the room failed==true
-        io.to(socket.id).emit("joined", "", true);
+      if (!room) {
+        socket.emit("joined", roomId, true, "not_found");
+        return;
       }
+      if (room.users.size >= MAX_USERS_PER_ROOM && !room.users.has(socket.id)) {
+        socket.emit("joined", roomId, true, "full");
+        return;
+      }
+      addUserToRoom(roomId, room, username);
+      socket.emit("joined", roomId);
+    });
+
+    // Sent by a client that lost its connection while inside a room. If the
+    // server restarted in between, the room is recreated so people can go on.
+    socket.on("rejoin_room", (rawId, username) => {
+      const roomId = sanitizeRoomId(rawId);
+      if (!roomId) return;
+      const room = rooms.get(roomId) || createRoom(roomId);
+      if (room.users.size >= MAX_USERS_PER_ROOM) {
+        socket.emit("joined", roomId, true, "full");
+        return;
+      }
+      addUserToRoom(roomId, room, username);
+      socket.emit("room", roomState(room));
+      announceJoin(roomId, room);
     });
 
     socket.on("joined_room", () => {
-      const roomId = getRoomId();
-      // console.log(roomId, "joined room");
-
-      const room = rooms.get(roomId);
-      if (!room) return;
-      io.to(socket.id).emit(
-        "room",
-        room,
-        JSON.stringify([...room.usersMoves]),
-        JSON.stringify([...room?.users])
-      );
-      socket.broadcast
-        .to(roomId)
-        .emit("new_user", socket.id, room.users.get(socket.id) || "Anonymous");
+      const room = getRoom();
+      if (!room || !currentRoomId) return;
+      socket.emit("room", roomState(room));
+      announceJoin(currentRoomId, room);
     });
 
-    socket.on("leave_room", () => {
-      const roomId = getRoomId();
-      leaveRoom(roomId, socket.id);
-      io.to(roomId).emit("user_disconnected", socket.id);
-    });
+    socket.on("leave_room", leaveRoom);
 
-    socket.on("draw", (move) => {
-      const roomId = getRoomId();
-      // console.log(roomId, "drawing");
-      const timestamps = Date.now();
-      move.id = uuid();
-      const newMove = { ...move, timestamps };
-      addMove(roomId, socket.id, newMove);
-      io.to(socket.id).emit("your_move", newMove);
-      socket.broadcast.to(roomId).emit("user_draw", newMove, socket.id);
+    socket.on("draw", (rawMove) => {
+      const room = getRoom();
+      if (!room || !currentRoomId) return;
+
+      const clean = sanitizeMove(rawMove);
+      if (!clean) {
+        socket.emit("error_msg", "That couldn't be added to the board.");
+        return;
+      }
+
+      const move: Move = { ...clean, id: randomUUID(), timestamp: Date.now() };
+      const size = moveSize(move);
+      if (room.moveCount >= MAX_ROOM_MOVES || room.bytes + size > MAX_ROOM_BYTES) {
+        socket.emit("error_msg", "This board is full. Download it and start a new room.");
+        return;
+      }
+      room.bytes += size;
+      room.moveCount += 1;
+
+      const userMoves = room.usersMoves.get(socket.id);
+      if (userMoves) userMoves.push(move);
+      else room.usersMoves.set(socket.id, [move]);
+
+      socket.emit("your_move", move);
+      socket.broadcast.to(currentRoomId).emit("user_draw", move, socket.id);
     });
 
     socket.on("undo", () => {
-      const roomId = getRoomId();
-      // console.log(roomId, "undo");
-      undoMove(roomId, socket.id);
-      socket.broadcast.to(roomId).emit("user_undo", socket.id);
+      const room = getRoom();
+      if (!room || !currentRoomId) return;
+      const move = room.usersMoves.get(socket.id)?.pop();
+      if (!move) return;
+      room.bytes -= moveSize(move);
+      room.moveCount -= 1;
+      socket.broadcast.to(currentRoomId).emit("user_undo", socket.id);
     });
 
-    socket.on("send_msg", (msg) => {
-      io.to(getRoomId()).emit("new_msg", socket.id, msg);
+    socket.on("send_msg", (rawMsg) => {
+      if (!currentRoomId) return;
+      const msg = sanitizeMessage(rawMsg);
+      const now = Date.now();
+      if (!msg || now - lastMsgAt < 250) return;
+      lastMsgAt = now;
+      io.to(currentRoomId).emit("new_msg", socket.id, msg);
     });
 
     socket.on("mouse_move", (x, y) => {
-      const roomId = getRoomId();
-      socket.broadcast.to(roomId).emit("mouse_moved", x, y, socket.id);
+      if (!currentRoomId || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      socket.volatile.broadcast.to(currentRoomId).emit("mouse_moved", x, y, socket.id);
     });
 
-    socket.on("disconnecting", () => {
-      const roomId = getRoomId();
-      leaveRoom(roomId, socket.id);
-      io.to(roomId).emit("user_disconnected", socket.id);
-      // console.log("disconnected from server");
-    });
+    socket.on("disconnecting", leaveRoom);
   });
 
-  app.all("*", (req: any, res: any) => nextHandler(req, res));
+  app.all("*", (req, res) => nextHandler(req, res));
 
   server.listen(port, () => {
-    console.log(`Server is running on http://localhost:${port}`);
+    console.log(`> Digiboard ready on http://localhost:${port} (${dev ? "dev" : "production"})`);
   });
+
+  const shutdown = () => {
+    console.log("Shutting down...");
+    io.close();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5_000).unref();
+  };
+  process.on("SIGTERM", shutdown);
+  process.on("SIGINT", shutdown);
 });

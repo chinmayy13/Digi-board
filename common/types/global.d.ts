@@ -46,15 +46,18 @@ export declare global {
     id: string;
   }
 
-  type Room = {
-    usersMoves: Map<string, Move[]>;
-    drawed: Move[];
-    users: Map<string, string>;
-  };
-
   interface User {
     name: string;
     color: string;
+  }
+
+  /** Snapshot of a room sent to a client when it (re)joins. */
+  interface RoomState {
+    /** Moves of users that already left the room. */
+    drawed: Move[];
+    /** Moves of the users currently in the room, keyed by socket id. */
+    usersMoves: [string, Move[]][];
+    users: [string, User][];
   }
 
   interface ClientRoom {
@@ -62,6 +65,7 @@ export declare global {
     usersMoves: Map<string, Move[]>;
     movesWithoutUser: Move[];
     myMoves: Move[];
+    /** Every user in the room, including the current one. */
     users: Map<string, User>;
   }
 
@@ -71,20 +75,24 @@ export declare global {
     color: string;
     msg: string;
     id: number;
+    time: number;
   }
+
+  type JoinFailReason = "not_found" | "full" | "invalid";
 
   interface ServerToClientEvents {
     room_exists: (exists: boolean) => void;
-    joined: (roomId: string, failed?: boolean) => void;
-    room: (room: Room, usersMovesToParse: string, usersToParse: string) => void;
+    joined: (roomId: string, failed?: boolean, reason?: JoinFailReason) => void;
+    room: (state: RoomState) => void;
     created: (roomId: string) => void;
     your_move: (move: Move) => void;
     user_draw: (move: Move, userId: string) => void;
     user_undo(userId: string): void;
     mouse_moved: (x: number, y: number, userId: string) => void;
-    new_user: (userId: string, username: string) => void;
+    new_user: (userId: string, user: User) => void;
     user_disconnected: (userId: string) => void;
     new_msg: (userId: string, msg: string) => void;
+    error_msg: (msg: string) => void;
   }
 
   interface ClientToServerEvents {
@@ -94,6 +102,8 @@ export declare global {
     undo: () => void;
     create_room: (username: string) => void;
     join_room: (room: string, username: string) => void;
+    /** Re-enter a room after the socket reconnected (recreates it if the server restarted). */
+    rejoin_room: (room: string, username: string) => void;
     joined_room: () => void;
     leave_room: () => void;
     send_msg: (msg: string) => void;

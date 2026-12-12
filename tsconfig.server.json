@@ -3,9 +3,11 @@
   "compilerOptions": {
     "module": "CommonJS",
     "outDir": "build",
-    "target": "ES2017",
+    "rootDir": ".",
+    "target": "ES2020",
     "isolatedModules": false,
-    "noEmit": false
+    "noEmit": false,
+    "incremental": false
   },
-  "include": ["server"]
+  "include": ["server", "common/types"]
 }

@@ -1,15 +1,16 @@
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { DEFAULT_MOVE } from "@/common/constants/defaultMove";
 import { getPos } from "@/common/lib/getPos";
-import { getStringFromHsla } from "@/common/lib/hsla";
-import { socket } from "@/common/lib/socket";
+import { getInkColor } from "@/common/lib/hsla";
+import { useBackground } from "@/common/recoil/canvasBackground";
 import { useOptionsValue } from "@/common/recoil/options";
 import { useSetSelection } from "@/common/recoil/options/options.hook";
 import { useMyMoves } from "@/common/recoil/rooms";
 import { useSetSavedMoves } from "@/common/recoil/savedMoves";
 
 import { drawRect, drawCircle, drawLine } from "../helpers/canvas.helpers";
+import { emitMove } from "../helpers/pendingMoves";
 import { useBoardPosition } from "./useBoardPosition";
 import { useCtx } from "./useCtx";
 
@@ -28,37 +29,36 @@ export const useDraw = (blocked: boolean) => {
   const movedX = boardPosition.x;
   const movedY = boardPosition.y;
 
+  const dark = useBackground().mode === "dark";
+
   const [drawing, setDrawing] = useState(false);
+  // Mirrors `drawing` for handlers attached to window events.
+  const drawingRef = useRef(false);
   const ctx = useCtx();
 
   const setupCtxOptions = () => {
-    if (ctx) {
-      ctx.lineWidth = options.lineWidth;
-      ctx.strokeStyle = getStringFromHsla(options.lineColor);
-      ctx.fillStyle = getStringFromHsla(options.fillColor);
-      if (options.mode === "eraser")
-        ctx.globalCompositeOperation = "destination-out";
-      else ctx.globalCompositeOperation = "source-over";
-    }
+    if (!ctx) return;
+    ctx.lineWidth = options.lineWidth;
+    ctx.strokeStyle = getInkColor(options.lineColor, dark);
+    ctx.fillStyle = getInkColor(options.fillColor, dark);
+    ctx.globalCompositeOperation = options.mode === "eraser" ? "destination-out" : "source-over";
   };
 
+  /** Restores the canvas as it was when the current stroke started. */
   const drawAndSet = () => {
-    if (!tempImageData)
-      tempImageData = ctx?.getImageData(
-        0,
-        0,
-        ctx.canvas.width,
-        ctx.canvas.height
-      );
-
-    if (tempImageData) ctx?.putImageData(tempImageData, 0, 0);
+    if (!ctx) return;
+    if (!tempImageData) tempImageData = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+    ctx.putImageData(tempImageData, 0, 0);
   };
 
   const handleStartDrawing = (x: number, y: number) => {
-    if (!ctx || blocked || blocked) return;
+    if (!ctx || blocked) return;
 
     const [finalX, finalY] = [getPos(x, movedX), getPos(y, movedY)];
 
+    tempMoves = [];
+    tempImageData = undefined;
+    drawingRef.current = true;
     setDrawing(true);
     setupCtxOptions();
     drawAndSet();
@@ -73,36 +73,42 @@ export const useDraw = (blocked: boolean) => {
   };
 
   const handleDraw = (x: number, y: number, shift?: boolean) => {
-    if (!ctx || !drawing || blocked) return;
+    if (!ctx || !drawingRef.current || blocked) return;
 
     const [finalX, finalY] = [getPos(x, movedX), getPos(y, movedY)];
 
-    drawAndSet();
-
     if (options.mode === "select") {
-      ctx.fillStyle = "hsla(0, 0, 0, 0.2)";
+      drawAndSet();
+      const dark = document.documentElement.classList.contains("dark");
+      ctx.globalCompositeOperation = "source-over";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = dark ? "hsla(0, 0%, 100%, 0.8)" : "hsla(0, 0%, 0%, 0.7)";
+      ctx.fillStyle = dark ? "hsla(0, 0%, 100%, 0.08)" : "hsla(0, 0%, 0%, 0.06)";
       drawRect(ctx, tempMoves[0], finalX, finalY, false, true);
+      ctx.setLineDash([]);
       tempMoves.push([finalX, finalY]);
-
       setupCtxOptions();
-
       return;
     }
 
     switch (options.shape) {
       case "line":
+        // Restoring the snapshot is costly (full-canvas ImageData), so only do
+        // it when overdraw would be visible: straight lines and translucent ink.
+        if (shift || options.lineColor.a < 1) drawAndSet();
         if (shift) tempMoves = tempMoves.slice(0, 1);
-
         drawLine(ctx, tempMoves[0], finalX, finalY, shift);
-
         tempMoves.push([finalX, finalY]);
         break;
 
       case "circle":
+        drawAndSet();
         tempCircle = drawCircle(ctx, tempMoves[0], finalX, finalY, shift);
         break;
 
       case "rect":
+        drawAndSet();
         tempSize = drawRect(ctx, tempMoves[0], finalX, finalY, shift);
         break;
 
@@ -111,21 +117,22 @@ export const useDraw = (blocked: boolean) => {
     }
   };
 
-  const clearOnYourMove = () => {
-    drawAndSet();
+  /** Called once the server confirmed our move: drop the local preview snapshot. */
+  const clearOnYourMove = useCallback(() => {
     tempImageData = undefined;
-  };
+  }, []);
 
   const handleEndDrawing = () => {
-    if (!ctx || blocked) return;
+    if (!ctx || !drawingRef.current) return;
 
+    drawingRef.current = false;
     setDrawing(false);
-
     ctx.closePath();
 
     let addMove = true;
     if (options.mode === "select" && tempMoves.length) {
-      clearOnYourMove();
+      drawAndSet();
+      tempImageData = undefined;
       let x = tempMoves[0][0];
       let y = tempMoves[0][1];
       let width = tempMoves[tempMoves.length - 1][0] - x;
@@ -146,8 +153,8 @@ export const useDraw = (blocked: boolean) => {
         y -= 2;
       }
 
-      if ((width < 4 || width > 4) && (height < 4 || height > 4))
-        setSelection({ x, y, width, height });
+      // Ignore plain clicks (no real rectangle dragged).
+      if (Math.abs(width) > 8 && Math.abs(height) > 8) setSelection({ x, y, width, height });
       else {
         clearSelection();
         addMove = false;
@@ -156,12 +163,8 @@ export const useDraw = (blocked: boolean) => {
 
     const move: Move = {
       ...DEFAULT_MOVE,
-      rect: {
-        ...tempSize,
-      },
-      circle: {
-        ...tempCircle,
-      },
+      rect: { ...tempSize },
+      circle: { ...tempCircle },
       path: tempMoves,
       options,
     };
@@ -171,8 +174,10 @@ export const useDraw = (blocked: boolean) => {
     tempSize = { width: 0, height: 0 };
 
     if (options.mode !== "select") {
-      socket.emit("draw", move);
-      clearSavedMoves();
+      if (move.path.length) {
+        emitMove(move);
+        clearSavedMoves();
+      }
     } else if (addMove) handleAddMyMove(move);
   };
 

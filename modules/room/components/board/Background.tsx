@@ -32,7 +32,7 @@ const Background = ({ bgRef }: { bgRef: RefObject<HTMLCanvasElement> }) => {
       if (settings.showLines) {
         ctx.lineWidth = 1;
         // line color
-        ctx.strokeStyle = bg.mode === "dark" ? "#444" : "#ddd";
+        ctx.strokeStyle = bg.mode === "dark" ? "hsla(0, 0%, 100%, 0.07)" : "hsla(0, 0%, 0%, 0.07)";
         for (let i = 0; i < CANVAS_SIZE.height; i += 25) {
           ctx.beginPath();
           ctx.moveTo(0, i);
@@ -49,12 +49,19 @@ const Background = ({ bgRef }: { bgRef: RefObject<HTMLCanvasElement> }) => {
       }
     }
   }, [bgRef, bg, settings.showLines]);
+
+  useEffect(
+    () => () => {
+      document.body.style.backgroundColor = "";
+    },
+    [],
+  );
   return (
     <motion.canvas
       ref={bgRef}
       width={CANVAS_SIZE.width}
       height={CANVAS_SIZE.height}
-      className="absolute top-0"
+      className="absolute left-0 top-0"
       style={{ x, y }}
     />
   );

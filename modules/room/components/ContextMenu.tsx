@@ -1,58 +1,90 @@
 "use client";
-import {
-  useContextMenuValue,
-  useSetContextMenu,
-} from "@/common/recoil/contextMenu";
-import ExitButton from "@/modules/room/components/toolbar/ExitButton";
-import SettingsButton from "@/modules/room/components/toolbar/SettingsButton";
-import ShareButton from "@/modules/room/components/toolbar/ShareButton";
 import { useEffect, useRef, useState } from "react";
-import { useClickAway } from "react-use";
-import DownloadButton from "./toolbar/DownloadButton";
 
+import { DownloadIcon, ExitIcon, GearIcon, Share1Icon } from "@radix-ui/react-icons";
+import { useRouter } from "next/navigation";
+import { useClickAway } from "react-use";
+
+import { useContextMenuValue, useSetContextMenu } from "@/common/recoil/contextMenu";
+import { useModal } from "@/common/recoil/modals";
+import { useRoom } from "@/common/recoil/rooms";
+
+import { downloadBoard } from "../helpers/download";
+import { useRefs } from "../hooks/useRefs";
+import SettingsModal from "../modals/SettingsModal";
+import ShareModal from "../modals/ShareModal";
+
+/** Right-click menu on the board. */
 const ContextMenu = () => {
-  const contextMenuRef = useRef<HTMLDivElement>(null);
+  const ref = useRef<HTMLDivElement>(null);
   const { opened } = useContextMenuValue();
   const setContextMenu = useSetContextMenu();
   const [position, setPosition] = useState({ x: 0, y: 0 });
+  const { openModal } = useModal();
+  const { canvasRef, bgRef } = useRefs();
+  const { id } = useRoom();
+  const router = useRouter();
 
-  useClickAway(contextMenuRef, () => setContextMenu({ opened: false }));
+  const close = () => setContextMenu({ opened: false });
+  useClickAway(ref, close);
 
   useEffect(() => {
     const handleContext = (e: MouseEvent) => {
+      // Only on the board itself, so text fields keep the native menu.
+      if (!(e.target instanceof Element) || !e.target.closest("[data-board]")) return;
       e.preventDefault();
-      setPosition({ x: e.clientX, y: e.clientY });
+      const x = Math.min(e.clientX, window.innerWidth - 210);
+      const y = Math.min(e.clientY, window.innerHeight - 190);
+      setPosition({ x, y });
       setContextMenu({ opened: true });
     };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setContextMenu({ opened: false });
 
     document.addEventListener("contextmenu", handleContext);
-
+    window.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("contextmenu", handleContext);
+      window.removeEventListener("keydown", onKey);
     };
   }, [setContextMenu]);
 
+  if (!opened) return null;
+
+  const items = [
+    { label: "Invite people", Icon: Share1Icon, action: () => openModal(<ShareModal />) },
+    {
+      label: "Download as PNG",
+      Icon: DownloadIcon,
+      action: () => downloadBoard(canvasRef.current, bgRef.current, id),
+    },
+    { label: "Board settings", Icon: GearIcon, action: () => openModal(<SettingsModal />) },
+    { label: "Leave board", Icon: ExitIcon, action: () => router.push("/"), danger: true },
+  ];
+
   return (
-    opened && (
-      <div
-        ref={contextMenuRef}
-        style={{
-          position: "absolute",
-          left: `${position.x}px`,
-          top: `${position.y}px`,
-        }}
-        className="absolute z-[60] py-2 h-12"
-      >
-        <div className="fexl justify-center items-center bg-toolbar text-toolbar-foreground rounded-sm px-4 py-2 shadow-md">
-          <div className="flex items-center gap-2 justify-between w-full">
-            <ShareButton />
-            <ExitButton />
-            <SettingsButton />
-            <DownloadButton />
-          </div>
-        </div>
-      </div>
-    )
+    <div
+      ref={ref}
+      role="menu"
+      style={{ left: position.x, top: position.y }}
+      className="panel fixed z-[60] w-52 p-1"
+    >
+      {items.map(({ label, Icon, action, danger }) => (
+        <button
+          key={label}
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            close();
+            action();
+          }}
+          className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-accent ${
+            danger ? "text-destructive" : ""
+          }`}
+        >
+          <Icon /> {label}
+        </button>
+      ))}
+    </div>
   );
 };
 

@@ -2,83 +2,88 @@
 "use client";
 import { useEffect } from "react";
 
+import { CheckIcon, Cross1Icon } from "@radix-ui/react-icons";
 import { motion, useMotionValue } from "framer-motion";
 
 import { DEFAULT_MOVE } from "@/common/constants/defaultMove";
 import { getPos } from "@/common/lib/getPos";
-import { socket } from "@/common/lib/socket";
 
-import { CheckIcon, Cross1Icon } from "@radix-ui/react-icons";
+import { emitMove } from "../../helpers/pendingMoves";
 import { useBoardPosition } from "../../hooks/useBoardPosition";
 import { useMoveImage } from "../../hooks/useMoveImage";
-import { useRefs } from "../../hooks/useRefs";
 
+/** Lets the user position an image (pasted, uploaded or moved selection) before placing it. */
 const MoveImage = () => {
-  const { canvasRef } = useRefs();
   const { x, y } = useBoardPosition();
   const { moveImage, setMoveImage } = useMoveImage();
 
-  const imageX = useMotionValue(moveImage.x || 50);
-  const imageY = useMotionValue(moveImage.y || 50);
+  // Screen coordinates of the floating image.
+  const imageX = useMotionValue(0);
+  const imageY = useMotionValue(0);
 
   useEffect(() => {
-    if (moveImage.x) imageX.set(moveImage.x);
-    else imageX.set(50);
-    if (moveImage.y) imageY.set(moveImage.y);
-    else imageY.set(50);
-  }, [imageX, imageY, moveImage.x, moveImage.y]);
+    if (!moveImage.base64) return;
+    if (moveImage.x !== undefined && moveImage.y !== undefined) {
+      // Coming from a selection: board -> screen coordinates.
+      imageX.set(moveImage.x + x.get());
+      imageY.set(moveImage.y + y.get());
+    } else {
+      imageX.set(Math.max(40, window.innerWidth / 2 - 200));
+      imageY.set(Math.max(100, window.innerHeight / 2 - 200));
+    }
+  }, [imageX, imageY, moveImage, x, y]);
 
   const handlePlaceImage = () => {
-    const [finalX, finalY] = [getPos(imageX.get(), x), getPos(imageY.get(), y)];
-
     const move: Move = {
       ...DEFAULT_MOVE,
       img: { base64: moveImage.base64 },
-      path: [[finalX, finalY]],
-      options: {
-        ...DEFAULT_MOVE.options,
-        selection: null,
-        shape: "image",
-      },
+      path: [[Math.round(getPos(imageX.get(), x)), Math.round(getPos(imageY.get(), y))]],
+      options: { ...DEFAULT_MOVE.options, lineColor: { h: 0, s: 0, l: 0, a: 1 }, shape: "image" },
     };
-
-    socket.emit("draw", move);
-
+    emitMove(move);
     setMoveImage({ base64: "" });
-    imageX.set(50);
-    imageY.set(50);
   };
+
+  useEffect(() => {
+    if (!moveImage.base64) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoveImage({ base64: "" });
+      if (e.key === "Enter") handlePlaceImage();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   if (!moveImage.base64) return null;
 
   return (
     <motion.div
       drag
-      dragConstraints={canvasRef}
-      dragElastic={0}
-      dragTransition={{ power: 0.03, timeConstant: 50 }}
-      className="absolute top-0 z-20 cursor-grab"
+      dragMomentum={false}
+      className="absolute left-0 top-0 z-30 cursor-grab active:cursor-grabbing"
       style={{ x: imageX, y: imageY }}
     >
-      <div className="absolute bottom-full mb-2 flex gap-3">
+      <div className="absolute bottom-full mb-2 flex items-center gap-1 rounded-full border bg-background/95 p-1 shadow-lg">
         <button
-          className="rounded-full bg-gray-200 p-2"
+          type="button"
+          className="flex items-center gap-1 rounded-full bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground"
           onClick={handlePlaceImage}
-          title="click to place image"
         >
-          <CheckIcon />
+          <CheckIcon /> Place
         </button>
         <button
-          className="rounded-full bg-gray-200 p-2"
+          type="button"
+          className="rounded-full p-2 hover:bg-accent"
           onClick={() => setMoveImage({ base64: "" })}
-          title="click to delete"
+          title="Cancel (Esc)"
+          aria-label="Cancel"
         >
           <Cross1Icon />
         </button>
       </div>
       <img
-        className="pointer-events-none"
-        alt="image to place"
+        className="pointer-events-none max-w-none outline-dashed outline-2 outline-offset-2 outline-primary/50"
+        alt="Image to place"
         src={moveImage.base64}
       />
     </motion.div>

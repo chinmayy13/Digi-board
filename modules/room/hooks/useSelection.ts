@@ -1,21 +1,15 @@
-import { useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { toast } from "sonner";
 
 import { DEFAULT_MOVE } from "@/common/constants/defaultMove";
-import { socket } from "@/common/lib/socket";
-import { useOptionsValue } from "@/common/recoil/options";
+import { isModKey, isTypingTarget } from "@/common/lib/keyboard";
+import { useOptionsValue, useSetSelection } from "@/common/recoil/options";
 
+import { emitMove } from "../helpers/pendingMoves";
 import { useCtx } from "./useCtx";
 import { useMoveImage } from "./useMoveImage";
 import { useRefs } from "./useRefs";
-
-let tempSelection = {
-  x: 0,
-  y: 0,
-  width: 0,
-  height: 0,
-};
 
 export const useSelection = (drawAllMoves: () => Promise<void>) => {
   const ctx = useCtx();
@@ -23,122 +17,39 @@ export const useSelection = (drawAllMoves: () => Promise<void>) => {
   const { selection } = options;
   const { bgRef, selectionRefs } = useRefs();
   const { setMoveImage } = useMoveImage();
+  const { clearSelection } = useSetSelection();
 
+  const drawAllRef = useRef(drawAllMoves);
+  drawAllRef.current = drawAllMoves;
+
+  // Draw the dashed selection outline on top of the board.
   useEffect(() => {
-    const callback = async () => {
-      if (ctx && selection) {
-        await drawAllMoves();
+    if (!ctx) return;
+    let cancelled = false;
 
-        setTimeout(() => {
-          const { x, y, width, height } = selection;
+    drawAllRef.current().then(() => {
+      if (cancelled || !selection) return;
+      const { x, y, width, height } = selection;
+      const dark = document.documentElement.classList.contains("dark");
 
-          ctx.lineWidth = 2;
-          ctx.strokeStyle = "#000";
-          ctx.setLineDash([5, 10]);
-          ctx.globalCompositeOperation = "source-over";
-
-          ctx.beginPath();
-          ctx.rect(x, y, width, height);
-          ctx.stroke();
-          ctx.closePath();
-
-          ctx.setLineDash([]);
-        }, 10);
-      }
-    };
-
-    if (
-      tempSelection.width !== selection?.width ||
-      tempSelection.height !== selection?.height ||
-      tempSelection.x !== selection?.x ||
-      tempSelection.y !== selection?.y
-    )
-      callback();
+      ctx.save();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = dark ? "#e5e7eb" : "#111827";
+      ctx.setLineDash([6, 6]);
+      ctx.globalCompositeOperation = "source-over";
+      ctx.strokeRect(x, y, width, height);
+      ctx.restore();
+    });
 
     return () => {
-      if (selection) tempSelection = selection;
+      cancelled = true;
     };
-
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selection, ctx]);
 
+  /** Selection without the 2px padding that holds the dashed outline. */
   const dimension = useMemo(() => {
-    if (selection) {
-      let { x, y, width, height } = selection;
-
-      if (width < 0) {
-        width += 4;
-        x -= 2;
-      } else {
-        width -= 4;
-        x += 2;
-      }
-      if (height < 0) {
-        height += 4;
-        y -= 2;
-      } else {
-        height -= 4;
-        y += 2;
-      }
-
-      return { x, y, width, height };
-    }
-
-    return {
-      width: 0,
-      height: 0,
-      x: 0,
-      y: 0,
-    };
-  }, [selection]);
-
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const makeBlob = async (withBg?: boolean) => {
-    if (!selection) return null;
-
-    const { x, y, width, height } = dimension;
-
-    const imageData = ctx?.getImageData(x, y, width, height);
-
-    if (imageData) {
-      const tempCanvas = document.createElement("canvas");
-      tempCanvas.width = width;
-      tempCanvas.height = height;
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const tempCtx = canvas.getContext("2d");
-
-      if (tempCtx && bgRef.current) {
-        const bgImage = bgRef.current
-          .getContext("2d")
-          ?.getImageData(x, y, width, height);
-
-        if (bgImage && withBg) tempCtx.putImageData(bgImage, 0, 0);
-
-        const sTempCtx = tempCanvas.getContext("2d");
-        sTempCtx?.putImageData(imageData, 0, 0);
-
-        tempCtx.drawImage(tempCanvas, 0, 0);
-
-        const blob: Blob = await new Promise((resolve) => {
-          canvas.toBlob((blobGenerated) => {
-            if (blobGenerated) resolve(blobGenerated);
-          });
-        });
-
-        return blob;
-      }
-    }
-
-    return null;
-  };
-
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const createDeleteMove = () => {
-    if (!selection) return null;
-
-    let { x, y, width, height } = dimension;
+    if (!selection) return { width: 0, height: 0, x: 0, y: 0 };
+    let { x, y, width, height } = selection;
 
     if (width < 0) {
       width += 4;
@@ -155,107 +66,117 @@ export const useSelection = (drawAllMoves: () => Promise<void>) => {
       y += 2;
     }
 
+    // Normalise to a positive rectangle.
+    return {
+      x: Math.min(x, x + width),
+      y: Math.min(y, y + height),
+      width: Math.abs(width),
+      height: Math.abs(height),
+    };
+  }, [selection]);
+
+  const makeBlob = useCallback(
+    async (withBg?: boolean) => {
+      if (!selection || !ctx || !dimension.width || !dimension.height) return null;
+      const { x, y, width, height } = dimension;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const tempCtx = canvas.getContext("2d");
+      if (!tempCtx) return null;
+
+      if (withBg && bgRef.current)
+        tempCtx.drawImage(bgRef.current, x, y, width, height, 0, 0, width, height);
+      tempCtx.drawImage(ctx.canvas, x, y, width, height, 0, 0, width, height);
+
+      return new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
+    },
+    [bgRef, ctx, dimension, selection],
+  );
+
+  const createDeleteMove = useCallback(() => {
+    if (!selection) return null;
+    const { x, y, width, height } = dimension;
+
     const move: Move = {
       ...DEFAULT_MOVE,
-      rect: {
-        width,
-        height,
-      },
+      rect: { width, height },
       path: [[x, y]],
       options: {
         ...options,
+        lineWidth: 1,
         shape: "rect",
         mode: "eraser",
         fillColor: { h: 0, s: 0, l: 0, a: 1 },
+        lineColor: { h: 0, s: 0, l: 0, a: 1 },
+        selection: null,
       },
     };
 
-    socket.emit("draw", move);
-
+    emitMove(move);
     return move;
-  };
+  }, [dimension, options, selection]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const handleCopy = async () => {
+  const handleCopy = useCallback(async () => {
     const blob = await makeBlob(true);
+    if (!blob) return;
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      toast.success("Selection copied to clipboard");
+    } catch {
+      toast.error("Your browser blocked clipboard access");
+    }
+  }, [makeBlob]);
 
-    if (blob)
-      navigator.clipboard
-        .write([
-          new ClipboardItem({
-            "image/png": blob,
-          }),
-        ])
-        .then(() => {
-          toast.success("Copied to clipboard!");
-        })
-        .catch(() => {
-          toast.error("Someting went wrong");
-        });
-  };
+  const handleSelectionMove = useCallback(async () => {
+    if (!selection) return;
+    const blob = await makeBlob();
+    if (!blob) return;
+    const { x, y } = dimension;
 
-  useEffect(() => {
-    const handleSelection = async (e: KeyboardEvent) => {
-      if (e.key === "c" && e.ctrlKey) handleCopy();
-      if (e.key === "Delete" && selection) createDeleteMove();
-    };
-
-    document.addEventListener("keydown", handleSelection);
-
-    return () => {
-      document.removeEventListener("keydown", handleSelection);
-    };
-  }, [bgRef, createDeleteMove, ctx, handleCopy, makeBlob, options, selection]);
+    const reader = new FileReader();
+    reader.readAsDataURL(blob);
+    reader.addEventListener("loadend", () => {
+      const base64 = reader.result?.toString();
+      if (!base64) return;
+      createDeleteMove();
+      setMoveImage({ base64, x, y });
+      clearSelection();
+    });
+  }, [clearSelection, createDeleteMove, dimension, makeBlob, selection, setMoveImage]);
 
   useEffect(() => {
-    const handleSelectionMove = async () => {
-      if (selection) {
-        const blob = await makeBlob();
-        if (!blob) return;
-
-        const { x, y, width, height } = dimension;
-
-        const reader = new FileReader();
-        reader.readAsDataURL(blob);
-        reader.addEventListener("loadend", () => {
-          const base64 = reader.result?.toString();
-
-          if (base64) {
-            createDeleteMove();
-            setMoveImage({
-              base64,
-              x: Math.min(x, x + width),
-              y: Math.min(y, y + height),
-            });
-          }
-        });
+    const handleKeys = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target) || !selection) return;
+      if (e.key.toLowerCase() === "c" && isModKey(e)) {
+        e.preventDefault();
+        handleCopy();
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        createDeleteMove();
+      } else if (e.key === "Escape") {
+        clearSelection();
       }
     };
 
-    if (selectionRefs.current) {
-      const moveBtn = selectionRefs.current[0];
-      const copyBtn = selectionRefs.current[1];
-      const deleteBtn = selectionRefs.current[2];
+    document.addEventListener("keydown", handleKeys);
+    return () => document.removeEventListener("keydown", handleKeys);
+  }, [clearSelection, createDeleteMove, handleCopy, selection]);
 
-      moveBtn.addEventListener("click", handleSelectionMove);
-      copyBtn.addEventListener("click", handleCopy);
-      deleteBtn.addEventListener("click", createDeleteMove);
+  useEffect(() => {
+    const [moveBtn, copyBtn, deleteBtn] = selectionRefs.current || [];
+    if (!moveBtn || !copyBtn || !deleteBtn) return undefined;
 
-      return () => {
-        moveBtn?.removeEventListener("click", handleSelectionMove);
-        copyBtn?.removeEventListener("click", handleCopy);
-        deleteBtn?.removeEventListener("click", createDeleteMove);
-      };
-    }
+    const handleDelete = () => createDeleteMove();
+    moveBtn.addEventListener("click", handleSelectionMove);
+    copyBtn.addEventListener("click", handleCopy);
+    deleteBtn.addEventListener("click", handleDelete);
 
-    return () => {};
-  }, [
-    createDeleteMove,
-    dimension,
-    handleCopy,
-    makeBlob,
-    selection,
-    selectionRefs,
-    setMoveImage,
-  ]);
+    return () => {
+      moveBtn.removeEventListener("click", handleSelectionMove);
+      copyBtn.removeEventListener("click", handleCopy);
+      deleteBtn.removeEventListener("click", handleDelete);
+    };
+  }, [createDeleteMove, handleCopy, handleSelectionMove, selectionRefs]);
 };

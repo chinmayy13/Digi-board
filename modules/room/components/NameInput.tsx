@@ -1,87 +1,104 @@
 "use client";
 import { FormEvent, useEffect, useState } from "react";
 
-import { useRouter, usePathname } from "next/navigation";
-import { socket } from "@/common/lib/socket";
-import { useModal } from "@/common/recoil/modals";
-import { useSetRoomId } from "@/common/recoil/rooms";
-import NotFoundModal from "@/modules/home/modals/NotFound";
-import { Label } from "@/common/components/ui/label";
-import { Input } from "@/common/components/ui/input";
-import { Button } from "@/common/components/ui/button";
+import Link from "next/link";
+import { useParams } from "next/navigation";
 
+import Logo from "@/common/components/brand/Logo";
+import { Button } from "@/common/components/ui/button";
+import { Input } from "@/common/components/ui/input";
+import { Label } from "@/common/components/ui/label";
+import { socket } from "@/common/lib/socket";
+import { getStoredName, storeName } from "@/common/lib/username";
+import { useSetRoomId } from "@/common/recoil/rooms";
+
+const FAIL_MESSAGES: Record<JoinFailReason, string> = {
+  not_found:
+    "This board doesn't exist anymore. Boards are removed some time after everyone leaves.",
+  full: "This board is full right now. Try again in a bit.",
+  invalid: "This link doesn't point to a valid board.",
+};
+
+/** Shown when someone opens an invite link directly: ask for a name, then join. */
 const NameInput = () => {
   const setRoomId = useSetRoomId();
-  const { openModal } = useModal();
+  const params = useParams<{ roomId: string }>();
+  const roomId = decodeURIComponent(params?.roomId || "");
 
   const [name, setName] = useState("");
+  const [status, setStatus] = useState<"checking" | "ready" | "joining" | JoinFailReason>(
+    "checking",
+  );
 
-  const router = useRouter();
-  const pathname = usePathname();
-  const roomId = (pathname.substring(1) || "").toString();
+  useEffect(() => setName(getStoredName()), []);
 
   useEffect(() => {
-    if (!roomId) return;
+    if (!roomId) return undefined;
 
+    const handleExists = (exists: boolean) => setStatus(exists ? "ready" : "not_found");
+    const handleJoined = (roomIdFromServer: string, failed?: boolean, reason?: JoinFailReason) => {
+      if (failed) setStatus(reason || "not_found");
+      else setRoomId(roomIdFromServer);
+    };
+
+    socket.on("room_exists", handleExists);
+    socket.on("joined", handleJoined);
     socket.emit("check_room", roomId);
 
-    socket.on("room_exists", (exists) => {
-      if (!exists) {
-        router.push("/");
-      }
-    });
-
     return () => {
-      socket.off("room_exists");
-    };
-  }, [roomId, router]);
-
-  useEffect(() => {
-    const handleJoined = (roomIdFromServer: string, failed?: boolean) => {
-      if (failed) {
-        router.push("/");
-        openModal(<NotFoundModal id={roomIdFromServer} />);
-      } else setRoomId(roomIdFromServer);
-    };
-
-    socket.on("joined", handleJoined);
-
-    return () => {
+      socket.off("room_exists", handleExists);
       socket.off("joined", handleJoined);
     };
-  }, [openModal, router, setRoomId]);
+  }, [roomId, setRoomId]);
 
   const handleJoinRoom = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-
+    storeName(name);
+    setStatus("joining");
     socket.emit("join_room", roomId, name);
   };
 
-  return (
-    <form
-      className="my-24 flex flex-col items-center max-w-[600px] mx-auto"
-      onSubmit={handleJoinRoom}
-    >
-      <h1 className="text-5xl font-extrabold leading-tight sm:text-extra">
-        Digiboard
-      </h1>
-      <h3 className="text-xl sm:text-2xl">Real-time whiteboard</h3>
+  const failed = status === "not_found" || status === "full" || status === "invalid";
 
-      <div className="mt-4 mb-3 flex flex-col gap-2">
-        <Label className="sr-only">Enter your name</Label>
-        <Input
-          autoFocus
-          className="rounded-xl border p-5 py-1"
-          id="room-id"
-          placeholder="Username..."
-          value={name}
-          onChange={(e) => setName(e.target.value.slice(0, 15))}
-        />
-        <Button className="w-full" type="submit">
-          Enter room
-        </Button>
-      </div>
-    </form>
+  return (
+    <div className="w-full max-w-sm rounded-2xl border bg-card/90 p-8 shadow-xl backdrop-blur">
+      <Logo className="mb-6 text-lg" />
+
+      {failed ? (
+        <>
+          <h1 className="text-xl font-semibold">Can&apos;t open this board</h1>
+          <p className="mt-2 text-sm text-muted-foreground">{FAIL_MESSAGES[status]}</p>
+          <Button asChild className="mt-6 w-full">
+            <Link href="/">Back to home</Link>
+          </Button>
+        </>
+      ) : (
+        <form onSubmit={handleJoinRoom}>
+          <h1 className="text-xl font-semibold">You&apos;ve been invited</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Board <span className="font-mono font-medium text-foreground">{roomId}</span>
+          </p>
+          <div className="mt-6 space-y-2">
+            <Label htmlFor="name">Your name</Label>
+            <Input
+              autoFocus
+              id="name"
+              placeholder="e.g. Alex"
+              autoComplete="nickname"
+              maxLength={20}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              className="h-11"
+            />
+          </div>
+          <Button className="mt-6 h-11 w-full" type="submit" disabled={status !== "ready"}>
+            {status === "checking" && "Checking board…"}
+            {status === "ready" && "Join board"}
+            {status === "joining" && "Joining…"}
+          </Button>
+        </form>
+      )}
+    </div>
   );
 };
 

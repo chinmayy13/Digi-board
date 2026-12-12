@@ -1,40 +1,28 @@
+import { useCallback } from "react";
+
 import { useRecoilState, useRecoilValue, useSetRecoilState } from "recoil";
 
 import { optionsAtom } from "./options.atom";
 
-export const useOptionsValue = () => {
-  const options = useRecoilValue(optionsAtom);
+export const useOptionsValue = () => useRecoilValue(optionsAtom);
 
-  return options;
-};
+export const useSetOptions = () => useSetRecoilState(optionsAtom);
 
-export const useSetOptions = () => {
-  const setOptions = useSetRecoilState(optionsAtom);
-
-  return setOptions;
-};
-
-export const useOptions = () => {
-  const options = useRecoilState(optionsAtom);
-
-  return options;
-};
+export const useOptions = () => useRecoilState(optionsAtom);
 
 export const useSetSelection = () => {
   const setOptions = useSetOptions();
 
-  const setSelection = (rect: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-  }) => {
-    setOptions((prev) => ({ ...prev, selection: rect }));
-  };
+  const setSelection = useCallback(
+    (rect: { x: number; y: number; width: number; height: number }) =>
+      setOptions((prev) => ({ ...prev, selection: rect })),
+    [setOptions],
+  );
 
-  const clearSelection = () => {
-    setOptions((prev) => ({ ...prev, selection: null }));
-  };
+  const clearSelection = useCallback(
+    () => setOptions((prev) => (prev.selection ? { ...prev, selection: null } : prev)),
+    [setOptions],
+  );
 
   return { setSelection, clearSelection };
 };

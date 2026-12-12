@@ -1,37 +1,30 @@
-import { useRecoilValue, useSetRecoilState } from "recoil";
+import { useCallback } from "react";
+
+import { useRecoilState, useRecoilValue } from "recoil";
 
 import { savedMovesAtom } from "./savedMoves.atom";
 
+/** Moves that were undone and can be redone (most recent first). */
 export const useSetSavedMoves = () => {
-  const setSavedMoves = useSetRecoilState(savedMovesAtom);
+  const [savedMoves, setSavedMoves] = useRecoilState(savedMovesAtom);
 
-  const addSavedMove = (move: Move) => {
-    if (move.options.mode === "select") return;
+  const addSavedMove = useCallback(
+    (move: Move) => {
+      if (move.options.mode === "select") return;
+      setSavedMoves((prev) => [move, ...prev]);
+    },
+    [setSavedMoves],
+  );
 
-    setSavedMoves((prevMoves) => [move, ...prevMoves]);
-  };
-
-  const removeSavedMove = () => {
-    let move: Move | undefined;
-
-    setSavedMoves((prevMoves) => {
-      move = prevMoves.at(0);
-
-      return prevMoves.slice(1);
-    });
-
+  const removeSavedMove = useCallback(() => {
+    const move = savedMoves[0];
+    setSavedMoves((prev) => prev.slice(1));
     return move;
-  };
+  }, [savedMoves, setSavedMoves]);
 
-  const clearSavedMoves = () => {
-    setSavedMoves([]);
-  };
+  const clearSavedMoves = useCallback(() => setSavedMoves([]), [setSavedMoves]);
 
   return { addSavedMove, removeSavedMove, clearSavedMoves };
 };
 
-export const useSavedMoves = () => {
-  const savedMoves = useRecoilValue(savedMovesAtom);
-
-  return savedMoves;
-};
+export const useSavedMoves = () => useRecoilValue(savedMovesAtom);

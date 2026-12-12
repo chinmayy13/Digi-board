@@ -1,51 +1,68 @@
 "use client";
-import { Button } from "@/common/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/common/components/ui/card";
-import { Input } from "@/common/components/ui/input";
-import { useModal } from "@/common/recoil/modals";
-import { useRoom } from "@/common/recoil/rooms";
-import { ClipboardCopyIcon, Cross1Icon } from "@radix-ui/react-icons";
 import { useEffect, useState } from "react";
+
+import { CheckIcon, CopyIcon } from "@radix-ui/react-icons";
 import { toast } from "sonner";
 
-const ShareModal = () => {
-  const { id } = useRoom();
-  const { closeModal } = useModal();
+import ModalShell from "@/common/components/modal/components/ModalShell";
+import { Button } from "@/common/components/ui/button";
+import { Input } from "@/common/components/ui/input";
+import { useRoom } from "@/common/recoil/rooms";
 
+const ShareModal = () => {
+  const { id, users } = useRoom();
   const [url, setUrl] = useState("");
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => setUrl(window.location.href), []);
 
-  const handleCopy = () => {
-    toast("Copied to clipboard");
-    navigator.clipboard.writeText(url);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      toast.success("Invite link copied");
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error("Couldn't access the clipboard");
+    }
   };
 
+  const handleNativeShare = () =>
+    navigator.share?.({ title: "Join my Digiboard", url }).catch(() => undefined);
+
   return (
-    <Card className="relative flex flex-col bg-toolbar text-toolbar-foreground items-center rounded-md p-10 pt-5">
-      <button onClick={closeModal} className="absolute top-5 right-5">
-        <Cross1Icon />
-      </button>
-      <CardTitle className="text-2xl font-bold">Invite</CardTitle>
-      <CardHeader>
-        <p className="inline font-bold">Room id: {id}</p>
-      </CardHeader>
-      <CardContent className="relative mt-2">
-        <Input type="text" value={url} readOnly className="input sm:w-96" />
-        <Button
-          variant={"link"}
-          className="absolute top-0 right-4"
-          onClick={handleCopy}
-        >
-          <ClipboardCopyIcon />
+    <ModalShell
+      title="Invite people"
+      description="Anyone with the link can join and draw. No account needed."
+    >
+      <div className="flex gap-2">
+        <Input
+          value={url}
+          readOnly
+          onFocus={(e) => e.target.select()}
+          className="font-mono text-xs"
+          aria-label="Invite link"
+        />
+        <Button onClick={handleCopy} className="shrink-0 gap-2">
+          {copied ? <CheckIcon /> : <CopyIcon />}
+          {copied ? "Copied" : "Copy"}
         </Button>
-      </CardContent>
-    </Card>
+      </div>
+      <div className="mt-4 flex items-center justify-between rounded-lg bg-muted px-4 py-3 text-sm">
+        <span className="text-muted-foreground">Board code</span>
+        <span className="font-mono text-base font-semibold tracking-wider">{id}</span>
+      </div>
+      <div className="mt-4 flex items-center justify-between text-sm text-muted-foreground">
+        <span>
+          {users.size} {users.size === 1 ? "person" : "people"} on this board
+        </span>
+        {typeof navigator !== "undefined" && "share" in navigator && (
+          <Button variant="link" className="h-auto p-0" onClick={handleNativeShare}>
+            Share via…
+          </Button>
+        )}
+      </div>
+    </ModalShell>
   );
 };
 

@@ -1,3 +1,5 @@
 import { io, Socket } from "socket.io-client";
 
-export const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io();
+export const socket: Socket<ServerToClientEvents, ClientToServerEvents> = io({
+  reconnectionDelayMax: 5000,
+});

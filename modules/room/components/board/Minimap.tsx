@@ -65,7 +65,7 @@ const MiniMap = ({ dragging }: { dragging: boolean }) => {
 
   return (
     <div
-      className="absolute right-10 top-10 z-30 overflow-hidden rounded-lg shadow-lg"
+      className="panel absolute bottom-20 right-3 z-30 overflow-hidden"
       style={{
         width: CANVAS_SIZE.width / divider,
         height: CANVAS_SIZE.height / divider,
@@ -85,7 +85,7 @@ const MiniMap = ({ dragging }: { dragging: boolean }) => {
         dragTransition={{ power: 0, timeConstant: 0 }}
         onDragStart={() => setDraggingMinimap(true)}
         onDragEnd={() => setDraggingMinimap(false)}
-        className="absolute top-0 left-0 cursor-grab rounded-lg border-2 border-red-500"
+        className="absolute top-0 left-0 cursor-grab rounded border-2 border-primary bg-primary/10"
         style={{
           width: width / divider,
           height: height / divider,

@@ -4,62 +4,52 @@
 
 @layer base {
   :root {
-    --toolbar-background: 244, 100%, 97%;
-    --toolbar-foreground: 240, 3%, 32%;
+    --toolbar-background: 0 0% 100%;
+    --toolbar-foreground: 240 6% 25%;
     --background: 0 0% 100%;
-    --foreground: 0 0% 3.9%;
+    --foreground: 240 10% 4%;
     --card: 0 0% 100%;
-    --card-foreground: 0 0% 3.9%;
+    --card-foreground: 240 10% 4%;
     --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 3.9%;
-    --primary: 0 0% 9%;
-    --primary-foreground: 0 0% 98%;
-    --secondary: 0 0% 96.1%;
-    --secondary-foreground: 0 0% 9%;
-    --muted: 0 0% 96.1%;
-    --muted-foreground: 0 0% 45.1%;
-    --accent: 0 0% 96.1%;
-    --accent-foreground: 0 0% 9%;
-    --destructive: 0 84.2% 60.2%;
+    --popover-foreground: 240 10% 4%;
+    --primary: 243 75% 59%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 5% 96%;
+    --secondary-foreground: 240 6% 10%;
+    --muted: 240 5% 96%;
+    --muted-foreground: 240 4% 46%;
+    --accent: 240 5% 94%;
+    --accent-foreground: 240 6% 10%;
+    --destructive: 0 84% 60%;
     --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 89.8%;
-    --input: 0 0% 89.8%;
-    --ring: 0 0% 3.9%;
-    --radius: 0.5rem;
-    --chart-1: 12 76% 61%;
-    --chart-2: 173 58% 39%;
-    --chart-3: 197 37% 24%;
-    --chart-4: 43 74% 66%;
-    --chart-5: 27 87% 67%;
+    --border: 240 6% 90%;
+    --input: 240 6% 88%;
+    --ring: 243 75% 59%;
+    --radius: 0.75rem;
   }
 
   .dark {
-    --toolbar-background: 240, 8%, 15%;
-    --toolbar-foreground: 240, 3%, 71%;
-    --background: 0 0% 3.9%;
+    --toolbar-background: 240 6% 12%;
+    --toolbar-foreground: 240 5% 80%;
+    --background: 240 6% 7%;
     --foreground: 0 0% 98%;
-    --card: 0 0% 3.9%;
+    --card: 240 6% 10%;
     --card-foreground: 0 0% 98%;
-    --popover: 0 0% 3.9%;
+    --popover: 240 6% 11%;
     --popover-foreground: 0 0% 98%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 0 0% 9%;
-    --secondary: 0 0% 14.9%;
+    --primary: 243 85% 68%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 240 4% 16%;
     --secondary-foreground: 0 0% 98%;
-    --muted: 0 0% 14.9%;
-    --muted-foreground: 0 0% 63.9%;
-    --accent: 0 0% 14.9%;
+    --muted: 240 4% 16%;
+    --muted-foreground: 240 5% 65%;
+    --accent: 240 4% 18%;
     --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
+    --destructive: 0 72% 51%;
     --destructive-foreground: 0 0% 98%;
-    --border: 0 0% 14.9%;
-    --input: 0 0% 14.9%;
-    --ring: 0 0% 83.1%;
-    --chart-1: 220 70% 50%;
-    --chart-2: 160 60% 45%;
-    --chart-3: 30 80% 55%;
-    --chart-4: 280 65% 60%;
-    --chart-5: 340 75% 55%;
+    --border: 240 4% 18%;
+    --input: 240 4% 22%;
+    --ring: 243 85% 68%;
   }
 }
 
@@ -67,22 +57,45 @@
   * {
     @apply border-border;
   }
+  html,
   body {
-    @apply bg-background text-foreground;
+    @apply h-full;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    overscroll-behavior: none;
   }
 }
 
-/* For WebKit browsers (Chrome, Safari, Edge) */
-::-webkit-scrollbar {
-  width: 12px; /* Width of the scrollbar */
-  transform: rotateX('90');
+@layer components {
+  /* Floating panel used by every overlay on the board. */
+  .panel {
+    @apply rounded-xl border bg-toolbar/95 text-toolbar-foreground shadow-[0_4px_24px_-6px_rgba(0,0,0,0.15)] backdrop-blur supports-[backdrop-filter]:bg-toolbar/80;
+  }
+  .tool-btn {
+    @apply inline-flex h-9 w-9 items-center justify-center rounded-lg text-toolbar-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40;
+  }
+  .tool-btn[data-active="true"] {
+    @apply bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground;
+  }
+  .kbd {
+    @apply rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] font-medium text-muted-foreground;
+  }
 }
 
-::-webkit-scrollbar-thumb {
-  background-color: #4a90e2; /* Color of the scrollbar thumb */
-  border-radius: 9px; /* Rounded corners for the scrollbar thumb */
+/* Thin, theme-aware scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--border)) transparent;
 }
 
-::-webkit-scrollbar-thumb:hover {
-  background-color: #357abd; /* Color of the scrollbar thumb on hover */
+/* Range input used by the stroke width picker */
+input[type="range"].range {
+  @apply h-1.5 w-full cursor-pointer appearance-none rounded-full bg-secondary;
+}
+input[type="range"].range::-webkit-slider-thumb {
+  @apply h-4 w-4 appearance-none rounded-full border-2 border-background bg-primary shadow;
+}
+input[type="range"].range::-moz-range-thumb {
+  @apply h-4 w-4 rounded-full border-2 border-background bg-primary shadow;
 }

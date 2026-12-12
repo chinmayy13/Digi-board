@@ -1,73 +1,97 @@
 "use client";
 import { useEffect, useState } from "react";
 
-import { motion } from "framer-motion";
-import { BsCursorFill } from "react-icons/bs";
+import { motion, useMotionValue, useSpring, useTransform } from "framer-motion";
 
 import { socket } from "@/common/lib/socket";
 import { useRoom } from "@/common/recoil/rooms";
 
 import { useBoardPosition } from "../../hooks/useBoardPosition";
 
+const CursorIcon = ({ color }: { color: string }) => (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill={color} stroke="white" strokeWidth="1.5">
+    <path d="M4 2l16 9.5-7 1.5-3.5 7z" strokeLinejoin="round" />
+  </svg>
+);
+
 const UserMouse = ({ userId }: { userId: string }) => {
   const { users } = useRoom();
   const boardPos = useBoardPosition();
+  const user = users.get(userId);
 
   const [msg, setMsg] = useState("");
-  const [x, setX] = useState(boardPos.x.get());
-  const [y, setY] = useState(boardPos.y.get());
-  const [pos, setPos] = useState({ x: -1, y: -1 });
+  const [visible, setVisible] = useState(false);
+  const posX = useMotionValue(0);
+  const posY = useMotionValue(0);
+  const smoothX = useSpring(posX, { stiffness: 600, damping: 45 });
+  const smoothY = useSpring(posY, { stiffness: 600, damping: 45 });
+  const [idle, setIdle] = useState(false);
 
   useEffect(() => {
-    socket.on("mouse_moved", (newX, newY, socketIdMoved) => {
-      if (socketIdMoved === userId) {
-        setPos({ x: newX, y: newY });
+    let idleTimer: ReturnType<typeof setTimeout>;
+    let msgTimer: ReturnType<typeof setTimeout>;
+    let visibleRef = false;
+
+    const handleMouseMoved = (newX: number, newY: number, movedId: string) => {
+      if (movedId !== userId) return;
+      if (!visibleRef) {
+        // Jump straight to the first known position instead of flying in.
+        smoothX.jump(newX);
+        smoothY.jump(newY);
+        visibleRef = true;
+        setVisible(true);
       }
-    });
+      posX.set(newX);
+      posY.set(newY);
+      setIdle(false);
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => setIdle(true), 8000);
+    };
 
     const handleNewMsg = (msgUserId: string, newMsg: string) => {
-      if (msgUserId === userId) {
-        setMsg(newMsg);
-
-        setTimeout(() => {
-          setMsg("");
-        }, 3000);
-      }
+      if (msgUserId !== userId) return;
+      setMsg(newMsg);
+      clearTimeout(msgTimer);
+      msgTimer = setTimeout(() => setMsg(""), 4000);
     };
+
+    socket.on("mouse_moved", handleMouseMoved);
     socket.on("new_msg", handleNewMsg);
 
     return () => {
-      socket.off("mouse_moved");
+      clearTimeout(idleTimer);
+      clearTimeout(msgTimer);
+      socket.off("mouse_moved", handleMouseMoved);
       socket.off("new_msg", handleNewMsg);
     };
-  }, [userId]);
+  }, [posX, posY, smoothX, smoothY, userId]);
 
-  useEffect(() => {
-    const unsubscribe = boardPos.x.on("change", setX);
-    return unsubscribe;
-  }, [boardPos.x]);
+  // Board coordinates -> screen coordinates.
+  const screenX = useTransform(() => smoothX.get() + boardPos.x.get());
+  const screenY = useTransform(() => smoothY.get() + boardPos.y.get());
 
-  useEffect(() => {
-    const unsubscribe = boardPos.y.on("change", setY);
-    return unsubscribe;
-  }, [boardPos.y]);
+  if (!visible || !user) return null;
 
   return (
     <motion.div
-      className={`pointer-events-none absolute top-0 left-0 z-20 text-blue-800 ${
-        pos.x === -1 && "hidden"
-      }`}
-      style={{ color: users.get(userId)?.color }}
-      animate={{ x: pos.x + x, y: pos.y + y }}
-      transition={{ duration: 0.2, ease: "linear" }}
+      className="pointer-events-none absolute left-0 top-0 z-20"
+      style={{ x: screenX, y: screenY }}
+      animate={{ opacity: idle && !msg ? 0.35 : 1 }}
     >
-      <BsCursorFill className="-rotate-90" />
-      {msg && (
-        <p className="absolute top-full left-5 max-h-20 max-w-[15rem] overflow-hidden text-ellipsis rounded-md bg-zinc-900 p-1 px-3 text-white">
-          {msg}
-        </p>
-      )}
-      <p className="ml-2">{users.get(userId)?.name || "Anonymous"}</p>
+      <CursorIcon color={user.color} />
+      <div className="ml-4 mt-0.5 flex flex-col items-start gap-1">
+        <span
+          className="whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium text-white shadow"
+          style={{ backgroundColor: user.color }}
+        >
+          {user.name}
+        </span>
+        {msg && (
+          <p className="max-w-[16rem] break-words rounded-lg bg-zinc-900 px-3 py-1.5 text-sm text-white shadow-lg">
+            {msg}
+          </p>
+        )}
+      </div>
     </motion.div>
   );
 };
