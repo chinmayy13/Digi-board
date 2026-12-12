@@ -6,7 +6,7 @@ import { useSetUsers } from "@/common/recoil/rooms";
 /**
  * Applies other users' moves. While we are in the middle of a stroke the
  * canvas is being restored from a snapshot, so incoming moves are queued and
- * applied once the stroke ends (previously only the last one was kept).
+ * applied once the stroke ends.
  */
 export const useSocketDraw = (drawing: boolean) => {
   const { handleAddMoveToUser, handleRemoveMoveFromUser } = useSetUsers();

@@ -2,8 +2,6 @@
 
 A real-time collaborative whiteboard. Create a board, share the link, and draw together. No sign-up required.
 
-**Live demo:** _add your Render URL here, e.g. `https://digiboard-xxxx.onrender.com`_
-
 ## Features
 
 - Pen, rectangle, ellipse, eraser, selection (move / copy / delete) and images (upload, paste or drag & drop)

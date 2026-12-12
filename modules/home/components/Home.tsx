@@ -145,17 +145,17 @@ const Home = () => {
         <section>
           <p className="mb-4 inline-flex items-center gap-2 rounded-full border bg-background/70 px-3 py-1 text-xs font-medium text-muted-foreground backdrop-blur">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-            No sign-up. Free. Real-time.
+            Free, no sign-up
           </p>
           <h1 className="text-4xl font-bold leading-[1.1] tracking-tight sm:text-5xl lg:text-6xl">
-            Think together on a{" "}
+            Draw together on a{" "}
             <span className="bg-gradient-to-r from-primary to-fuchsia-500 bg-clip-text text-transparent">
               shared whiteboard
             </span>
           </h1>
           <p className="mt-5 max-w-lg text-lg text-muted-foreground">
-            Create a board, send the link, and sketch ideas with your team as if you were in the
-            same room.
+            Create a board and send the link. Everyone who opens it draws on the same canvas and
+            sees the others' cursors move live.
           </p>
           <ul className="mt-8 grid max-w-lg gap-3 sm:grid-cols-2">
             {FEATURES.map(({ Icon, text }) => (

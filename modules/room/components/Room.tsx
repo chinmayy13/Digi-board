@@ -111,7 +111,7 @@ const Room = () => {
             role="status"
             className="absolute left-1/2 top-20 z-40 -translate-x-1/2 rounded-full bg-amber-500 px-4 py-1.5 text-sm font-medium text-black shadow-lg"
           >
-            Connection lost — reconnecting…
+            Connection lost, reconnecting…
           </motion.div>
         )}
       </AnimatePresence>

@@ -9,14 +9,14 @@ import RecoilContextProvider from "@/modules/room/context/recoil.contextProvider
 
 export const metadata: Metadata = {
   title: {
-    default: "Digiboard — real-time collaborative whiteboard",
+    default: "Digiboard: a real-time whiteboard for drawing together",
     template: "%s · Digiboard",
   },
   description:
-    "Sketch, brainstorm and chat together on an infinite-feeling whiteboard. No sign-up: create a room and share the link.",
+    "Create a board, share the link and draw together in real time, with live cursors and chat. No sign-up.",
   applicationName: "Digiboard",
   openGraph: {
-    title: "Digiboard — real-time collaborative whiteboard",
+    title: "Digiboard: a real-time whiteboard for drawing together",
     description: "Create a room, share the link and draw together in real time.",
     type: "website",
   },

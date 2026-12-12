@@ -104,7 +104,7 @@ const Chat = () => {
             <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
               {msgs.length === 0 && (
                 <p className="mt-10 text-center text-sm text-muted-foreground">
-                  No messages yet. Say hi! 👋
+                  No messages yet.
                 </p>
               )}
               {msgs.map((m, i) => {
