@@ -2,6 +2,8 @@
 
 A real-time collaborative whiteboard. Create a board, share the link, and draw together. No sign-up required.
 
+**Live:** https://digiboard-6mfv.onrender.com (free plan: the first visit after a quiet spell takes up to a minute to load)
+
 ## Features
 
 - Pen, rectangle, ellipse, eraser, selection (move / copy / delete) and images (upload, paste or drag & drop)
