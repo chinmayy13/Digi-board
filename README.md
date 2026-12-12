@@ -2,7 +2,7 @@
 
 A real-time collaborative whiteboard. Create a board, share the link, and draw together. No sign-up required.
 
-**Live:** https://digiboard-6mfv.onrender.com (free plan: the first visit after a quiet spell takes up to a minute to load)
+**Live:** https://digiboard-6mfv.onrender.com (it's running on a free plan currently: the first visit after a quiet spell takes up to a minute to load)
 
 ## Features
 
