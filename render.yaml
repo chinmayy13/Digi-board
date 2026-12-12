@@ -5,8 +5,10 @@ services:
     name: digiboard
     runtime: node
     plan: free
-    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm build
-    startCommand: pnpm start
+    # npx fetches the pinned pnpm, so nothing needs to be installed globally.
+    buildCommand: npx -y pnpm@9.4.0 install --frozen-lockfile && npx -y pnpm@9.4.0 build
+    # NODE_ENV is set here only: during the build it would skip devDependencies.
+    startCommand: NODE_ENV=production node build/server/index.js
     healthCheckPath: /health
     autoDeploy: true
     envVars:
