@@ -78,7 +78,7 @@ This is the same build the live server runs, so it's useful for checking things 
 
 ## Deploy (live server)
 
-The app needs a host that runs a **long-lived Node.js process with WebSockets**. Vercel and Netlify run serverless functions, which can't keep WebSocket connections open, so they won't work.
+The app needs a host that runs a **long-lived Node.js process with WebSockets**. Vercel and Netlify run serverless functions: they can't keep WebSocket connections open or keep boards in memory between requests, so the pages would load but nothing would sync between people.
 
 ### Render (free, recommended)
 
@@ -94,7 +94,8 @@ The repo includes a `render.yaml` with the build command, start command and heal
 
 - **Updates:** every push to `main` redeploys automatically. Watch progress in the service's **Events** and **Logs** tabs.
 - **Custom domain:** service → **Settings → Custom Domains**. Render tells you which DNS record to add and sets up HTTPS for you.
-- **Free plan limits:** the service sleeps after 15 minutes without visitors. The next visit takes about 30–50 seconds to wake it, and boards that were in memory are lost. A paid instance (Starter) stays always on.
+- **Free plan limits:** the service sleeps after 15 minutes without visitors. The next visit takes about 50 seconds to wake it, and boards that were in memory are lost. Boards are also lost on every redeploy or restart. A paid instance (Starter, $7/month) never sleeps.
+- **Keeping it awake on the free plan:** have an uptime monitor request `/health` every 5–10 minutes. With [UptimeRobot](https://uptimerobot.com): **+ New monitor**, type **HTTP(s)**, URL `https://<your-app>.onrender.com/health`, interval **5 minutes**. [cron-job.org](https://cron-job.org) works too. A service that never sleeps uses about 744 of the workspace's 750 free hours a month, so this only fits one always-on free service.
 
 ### Docker (Railway, Fly.io, Koyeb, any VPS)
 
