@@ -2,7 +2,9 @@
 
 A real-time collaborative whiteboard. Create a board, share the link, and draw together. No sign-up required.
 
-**Features**
+**Live demo:** _add your Render URL here, e.g. `https://digiboard-xxxx.onrender.com`_
+
+## Features
 
 - Pen, rectangle, ellipse, eraser, selection (move / copy / delete) and images (upload, paste or drag & drop)
 - Live cursors with names, presence avatars and a built-in chat
@@ -14,61 +16,109 @@ A real-time collaborative whiteboard. Create a board, share the link, and draw t
 ## Tech stack
 
 - **Next.js 14** (App Router) + React 18, Tailwind CSS, Radix UI, Framer Motion, Recoil
-- **Express + Socket.IO** custom server (`server/`) for the real-time layer. Next.js serverless routes can't keep WebSocket connections open, so the app runs as a single Node process serving both.
+- **Express + Socket.IO** custom server (`server/`) for the real-time layer. Next.js serverless routes can't keep WebSocket connections open, so the app runs as one Node process that serves both the pages and the WebSockets.
 
-Boards live in server memory. A board is kept for `EMPTY_ROOM_TTL_MINUTES` (default 60) after the last person leaves, then deleted.
+Boards are kept in server memory. A board stays for `EMPTY_ROOM_TTL_MINUTES` (default 60) after the last person leaves, then it is deleted.
+
+```
+app/        Next.js pages (home, /[roomId] board)
+modules/    UI: home page, board, toolbar, chat, modals
+common/     shared components, state (Recoil), helpers, types
+server/     Express + Socket.IO server and input validation
+```
+
+---
 
 ## Run locally
 
-Requires Node 20+ and pnpm (`corepack enable`).
+### Prerequisites
+
+- **Node.js 20 or newer** (`node -v`)
+- **pnpm 9**: run `corepack enable`, or `npm install -g pnpm@9`
+
+### Start the dev server
 
 ```bash
+git clone https://github.com/chinmayy13/Digi-board.git
+cd Digi-board
 pnpm install
-pnpm dev            # http://localhost:3000
+pnpm dev
 ```
 
-Production build:
+Open http://localhost:3000. Code changes reload automatically.
+
+**Try it with two people:** open the board link in a second browser window (or a private window). To join from your phone on the same Wi-Fi, use your computer's local IP instead of `localhost`, e.g. `http://192.168.1.20:3000`.
+
+### Run a production build locally
 
 ```bash
 pnpm build
 pnpm start
 ```
 
-Other scripts: `pnpm lint`, `pnpm typecheck`, `pnpm format:fix`.
+This is the same build the live server runs, so it's useful for checking things before deploying.
 
-## Configuration
+### Useful scripts
 
-All environment variables are optional (see `.env.example`):
+| Command           | What it does                         |
+| ----------------- | ------------------------------------ |
+| `pnpm dev`        | Dev server with hot reload           |
+| `pnpm build`      | Build the server and the Next.js app |
+| `pnpm start`      | Run the production build             |
+| `pnpm lint`       | ESLint                               |
+| `pnpm typecheck`  | TypeScript check                     |
+| `pnpm format:fix` | Format with Prettier                 |
 
-| Variable                 | Default | Description                                       |
-| ------------------------ | ------- | ------------------------------------------------- |
-| `PORT`                   | `3000`  | Port to listen on                                 |
-| `EMPTY_ROOM_TTL_MINUTES` | `60`    | How long a board is kept after everyone leaves    |
-| `MAX_USERS_PER_ROOM`     | `12`    | Maximum people per board                          |
-| `MAX_ROOMS`              | `1000`  | Maximum boards held in memory                     |
+### Troubleshooting
 
-`GET /health` returns `{ status, uptime, rooms, connections }` for uptime checks.
+- **`Cannot find module './vendor-chunks/...'`** or other odd build errors after pulling new code: the build cache is stale. Stop the server, run `rm -rf .next build`, then start again.
+- **Port 3000 already in use:** run on another port with `PORT=3001 pnpm dev`.
 
-## Deploy
+---
 
-The app needs a host that runs a **long-lived Node process with WebSockets**, so Vercel/Netlify functions won't work. Any of these do:
+## Deploy (live server)
+
+The app needs a host that runs a **long-lived Node.js process with WebSockets**. Vercel and Netlify run serverless functions, which can't keep WebSocket connections open, so they won't work.
 
 ### Render (free, recommended)
 
-1. Push this repository to GitHub.
-2. In [Render](https://dashboard.render.com): **New + → Blueprint**, then pick the repository. `render.yaml` configures everything (build, start, health check).
-3. Click **Apply**. Your app will be live at `https://digiboard-xxxx.onrender.com`.
+The repo includes a `render.yaml` with the build command, start command and health check, so there's nothing to configure.
 
-On the free plan the service sleeps after 15 minutes without traffic. The first visit after that takes ~30s to wake it up, and boards that were in memory are gone. Use a paid instance to keep it always on.
+1. Sign in at https://dashboard.render.com (signing in with GitHub is easiest).
+2. Click **New + → Blueprint** and select this repository. If it isn't listed, click **Configure GitHub** and give Render access to it.
+3. Render shows a **digiboard** web service on the Free plan. Enter a Blueprint name and click **Apply**.
+4. Wait for the first deploy (about 3–6 minutes). It's done when the logs show `Digiboard ready` and the status turns **Live**.
+5. Open the URL shown at the top of the service page (`https://digiboard-xxxx.onrender.com`). `/health` should return `{"status":"ok",...}`.
 
-### Docker (Railway, Fly.io, Koyeb, any VPS…)
+**After that:**
+
+- **Updates:** every push to `main` redeploys automatically. Watch progress in the service's **Events** and **Logs** tabs.
+- **Custom domain:** service → **Settings → Custom Domains**. Render tells you which DNS record to add and sets up HTTPS for you.
+- **Free plan limits:** the service sleeps after 15 minutes without visitors. The next visit takes about 30–50 seconds to wake it, and boards that were in memory are lost. A paid instance (Starter) stays always on.
+
+### Docker (Railway, Fly.io, Koyeb, any VPS)
 
 ```bash
 docker build -t digiboard .
 docker run -p 3000:3000 digiboard
 ```
 
-- **Railway**: New Project → Deploy from GitHub repo. It detects the `Dockerfile` automatically.
-- **Fly.io**: `fly launch` (detects the Dockerfile, internal port 3000), then `fly deploy`.
+- **Railway:** New Project → Deploy from GitHub repo. It picks up the `Dockerfile` automatically.
+- **Fly.io:** `fly launch` (detects the Dockerfile, internal port 3000), then `fly deploy`.
 
-Run a **single instance**: board state is held in memory, so multiple replicas would each see different boards.
+Run **one instance only**: boards are held in memory, so several replicas would each have their own separate boards.
+
+---
+
+## Configuration
+
+All environment variables are optional (see `.env.example`). Locally, set them in the shell (`PORT=3001 pnpm dev`). On Render, set them under the service's **Environment** tab.
+
+| Variable                 | Default | Description                                     |
+| ------------------------ | ------- | ----------------------------------------------- |
+| `PORT`                   | `3000`  | Port to listen on (set automatically by Render) |
+| `EMPTY_ROOM_TTL_MINUTES` | `60`    | How long a board is kept after everyone leaves  |
+| `MAX_USERS_PER_ROOM`     | `12`    | Maximum people per board                        |
+| `MAX_ROOMS`              | `1000`  | Maximum boards held in memory                   |
+
+`GET /health` returns `{ status, uptime, rooms, connections }` for uptime checks.
